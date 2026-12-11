@@ -1,0 +1,133 @@
+{
+  "nodes": [
+    {
+      "id": "banner",
+      "type": "text",
+      "text": "# CAD-Agent-Lab 全景工作模式白板（JSON Canvas 1.0 示范）\n**Mac AI 编排大脑 · Tailscale 加密隧道 · Windows SolidWorks Oracle · Obsidian 活文档沉淀**\n`Phase 1 Frame` -> `Phase 2 Oracle` -> `Phase 3 Diff & Render` -> `Phase 4 Iterate` -> `Phase 5 Distill`",
+      "x": 0,
+      "y": -220,
+      "width": 2080,
+      "height": 140,
+      "color": "5"
+    },
+    {
+      "id": "g_frame",
+      "type": "group",
+      "label": "阶段 1 · Frame：问题建模与正交假设",
+      "x": 0,
+      "y": 0,
+      "width": 600,
+      "height": 540,
+      "color": "1"
+    },
+    {
+      "id": "n_pain",
+      "type": "text",
+      "text": "### 1.1 明确痛点与奇点\n- 写出数学失效边界（如 $d_{\\text{free}} = R\\tan(\\alpha/2) > H$）\n- 划清 In Scope 与 Out of Scope",
+      "x": 40,
+      "y": 60,
+      "width": 520,
+      "height": 190,
+      "color": "1"
+    },
+    {
+      "id": "n_cases",
+      "type": "text",
+      "text": "### 1.2 正交矩阵 + 硬护栏\n- 正向用例：覆盖典型参数与边界\n- 护栏用例：明确预期拒算条件，拒绝静默破体\n- 产物：`cases.json` + 设计书草案",
+      "x": 40,
+      "y": 290,
+      "width": 520,
+      "height": 210,
+      "color": "2"
+    },
+    {
+      "id": "g_oracle",
+      "type": "group",
+      "label": "阶段 2 & 3 · Oracle + Diff/Render：跨机真值与统一渲染",
+      "x": 740,
+      "y": 0,
+      "width": 600,
+      "height": 540,
+      "color": "3"
+    },
+    {
+      "id": "n_sw",
+      "type": "text",
+      "text": "### 2.1 Windows SolidWorks Oracle\n- 经 Tailscale `100.64.0.0/10` 直连 TCP `7879`\n- 单线程 STA COM 串行队列 + `swconst.tlb`\n- 原子建模型 -> 导出 STEP -> `finally` 关文档",
+      "x": 780,
+      "y": 60,
+      "width": 520,
+      "height": 200,
+      "color": "3"
+    },
+    {
+      "id": "n_diff",
+      "type": "text",
+      "text": "### 3.1 Mac 侧量化对比与统一出图\n- 逐用例对齐 $\\Delta\\text{Vol}$、$\\Delta\\text{Area}$ 与拓扑 `F/E`\n- 拉回 STEP 在 Mac 统一相机视角渲染，免疫 Windows 锁屏黑图",
+      "x": 780,
+      "y": 300,
+      "width": 520,
+      "height": 200,
+      "color": "3"
+    },
+    {
+      "id": "g_distill",
+      "type": "group",
+      "label": "阶段 4 & 5 · Iterate + Distill：回归门禁与 Obsidian 固化",
+      "x": 1480,
+      "y": 0,
+      "width": 600,
+      "height": 540,
+      "color": "4"
+    },
+    {
+      "id": "n_iter",
+      "type": "text",
+      "text": "### 4.1 迭代与全量回归门禁\n- 正向用例 100% PASS\n- 护栏用例 100% 精准拒算\n- 历史回归 0 FAILED",
+      "x": 1520,
+      "y": 60,
+      "width": 520,
+      "height": 190,
+      "color": "4"
+    },
+    {
+      "id": "n_obsidian",
+      "type": "text",
+      "text": "### 5.1 Obsidian 四件套活文档\n1. `*-design.md`（规格书 + KaTeX）\n2. `benchmark-report.md`（逐用例对账表）\n3. `visual-progress-report.md`（看板 + 3D 图集）\n4. `*-whiteboard.canvas`（全景白板）\n\n> 项目 `docs/` 软链至 Vault `Projects/` 实时同步",
+      "x": 1520,
+      "y": 290,
+      "width": 520,
+      "height": 210,
+      "color": "5"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "fromNode": "g_frame",
+      "fromSide": "right",
+      "toNode": "g_oracle",
+      "toSide": "left",
+      "label": "cases.json 正交矩阵",
+      "color": "3"
+    },
+    {
+      "id": "e2",
+      "fromNode": "g_oracle",
+      "fromSide": "right",
+      "toNode": "g_distill",
+      "toSide": "left",
+      "label": "真值 STEP + 差异定位",
+      "color": "4"
+    },
+    {
+      "id": "e3",
+      "fromNode": "n_obsidian",
+      "fromSide": "bottom",
+      "toNode": "n_cases",
+      "toSide": "bottom",
+      "label": "沉淀后进入下一里程碑",
+      "color": "5"
+    }
+  ]
+}

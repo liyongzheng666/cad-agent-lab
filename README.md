@@ -1,0 +1,168 @@
+# CAD-Agent-Lab: Tailscale + SolidWorks MCP + Obsidian 闭环研发工作流
+
+> **一套经过真实几何内核攻关实战验证的跨平台 AI 工程研发工作模式**：  
+> **Mac AI 编排大脑** + **Tailscale 加密内网** + **Windows SolidWorks COM 算力/真值节点** + **Obsidian 活文档与白板知识库** + **Agent Skill 规则固化**。
+
+[English Documentation (README_EN.md)](./README_EN.md) · [5 阶段工作模式 SOP](./docs/WORKFLOW_MODE.md) · [Obsidian 输出规范](./docs/OBSIDIAN_OUTPUT_SPEC.md) · [Tailscale 架构与避坑](./docs/ARCHITECTURE_AND_SETUP.md) · [多客户端 MCP 配置](./docs/MULTI_CLIENT_MCP.md) · [安全策略](./SECURITY.md)
+
+---
+
+## 为什么做这个项目？
+
+在 CAD 几何内核、工业建模算法或跨平台机械自动化研发中，工程师经常面临三个现实割裂：
+
+1. **开发环境与商业 CAD 割裂**：日常写 C++/Python 与运行 AI Coding Agent 偏好 macOS（或 Linux），但工业界真值标杆（如 SolidWorks / Parasolid）只跑在 Windows 桌面会话里。
+2. **实验过程与知识沉淀割裂**：AI 跑完几十组参数验证、生成一堆截图和 JSON 日志后，成果散落在临时目录和聊天记录里，隔两周自己都难以复盘。
+3. **一次性对话与可复用流程割裂**：好不容易调顺了「建用例 → 调 SW 真值 → 对比指标 → 写报告 → 画白板」的节奏，换台 Mac 或开个新项目又得从头叮嘱 AI。
+
+本项目将整套实战流程抽象并固化为一个**可一键复用的开源工程套件**：
+
+- **跨机桥接层（`solidworks_mcp/`）**：Mac 侧零第三方依赖（纯 Python 3 标准库 + `sips`），经 Tailscale 直连 Windows 单线程 COM STA Worker，暴露 15 个标准化 MCP 工具（支持文件自动 Base64 双向收发、自动绕过本机代理、动态加载 `swconst.tlb`）。
+- **明确工作模式（`docs/WORKFLOW_MODE.md`）**：把研发过程固化为 **5 阶段闭环（Frame → Oracle → Diff & Render → Iterate → Distill）**，每一步都有明确的输入、产出和门禁标准。
+- **Obsidian 活文档体系（`obsidian-vault-starter/` + `docs/OBSIDIAN_OUTPUT_SPEC.md`）**：项目各自独立 Git 管理 `docs/`，通过**符号链接（Symlink）**零拷贝聚合进极简 Obsidian 主库（`Baseline` 主题 + `Dataview` 自动索引），每次迭代统一输出 **Design Spec + Benchmark 报告 + 视觉总览 + JSON Canvas 全景白板** 四件套。
+- **AI 行为固化包（`agent-kit/`）**：提供可直接落地的 `AGENTS.md` 模板与标准 Agent Skill（`cad-obsidian-workflow`），把工作模式直接写进 AI 的默认行为契约。
+
+---
+
+## 整体架构一览
+
+```mermaid
+flowchart LR
+    subgraph Mac["Mac 编排大脑（任意网络）"]
+        AI["AI 客户端 / Agent（Antigravity · Claude Code · Codex · Cursor · VS Code）"]
+        Skill["agent-kit（AGENTS.md + SKILL.md 固化 5 阶段模式）"]
+        MCP["solidworks_mcp/server.py（零依赖 stdio + 绕代理 + sips）"]
+        LocalCAD["可选本地内核（FreeCAD OCCT / SolidCraft / 自研算法）"]
+        Docs["项目仓库 docs/（设计书 · 报告 · 3D 图集 · .canvas 白板）"]
+        Obsidian["Obsidian 极简主库（Projects/ 软链聚合 + Dataview）"]
+
+        Skill -.->|"约束工作流与输出格式"| AI
+        AI <-->|"MCP stdio"| MCP
+        AI <-->|"本地脚本 / MCP"| LocalCAD
+        AI -->|"阶段 5 自动沉淀"| Docs
+        Docs -.->|"ln -s 零拷贝实时同步"| Obsidian
+    end
+
+    MCP <==>|"Tailscale WireGuard（100.64.0.0/10 加密直连）"| WinWorker
+
+    subgraph Win["Windows 算力与真值节点（熄屏 / 锁屏可用）"]
+        FW["Windows 防火墙（仅放行 100.64.0.0/10 -> 7879）"]
+        WinWorker["sw_http_worker.py（Bearer Auth + 单线程 STA COM）"]
+        SW["SolidWorks（Parasolid 商业内核真值标杆）"]
+
+        FW --> WinWorker <-->|"pywin32 COM"| SW
+    end
+```
+
+---
+
+## 核心工作模式：5 阶段闭环（F-O-D-I-K）
+
+本套件推崇并固化了一套**面向硬核工程与几何算法的 5 阶段闭环工作模式**（详见 [docs/WORKFLOW_MODE.md](./docs/WORKFLOW_MODE.md)）：
+
+| 阶段 | 代号 | 核心动作 | 关键产出 | 门禁标准 |
+| --- | --- | --- | --- | --- |
+| **1. 问题建模与正交假设** | **Frame** | 明确待验证问题、边界条件、正向用例 + 护栏拒算用例（Guardrails） | `cases.json` / 设计方案草案 | 假设之间可区分；失败用例有明确预期 |
+| **2. 跨引擎真值取样** | **Oracle** | 通过 `solidworks` MCP 驱动远程 SW 批量建模、扫参、导出 STEP 与指标 | `results_sw.jsonl` / 真值 STEP | 原子执行、异常 `finally` 关文档、支持断点续跑 |
+| **3. 量化对比与统一渲染** | **Diff & Render** | 对比体积/表面积/拓扑面边数/对称差；在 Mac 侧统一视角渲染 2D/3D 对比图 | 对比矩阵 + `assets/*.png` | 不依赖 Windows 锁屏截图，渲染视角一致 |
+| **4. 本地代码迭代与回归** | **Iterate** | 迭代本地算法/代码，同步验证正向用例、护栏用例与全量回归套件 | 代码变更 + 回归日志 | 0 回归失败 + 护栏 100% 精准拒算 |
+| **5. Obsidian 活文档固化** | **Distill** | 将原理、数据、图集与全景架构写入项目 `docs/`，实时同步至 Obsidian | 规格书 + 进度看板 + `.canvas` 白板 | 零散临时文件清零；Obsidian 中可一键复盘 |
+
+---
+
+## 仓库目录结构
+
+```text
+.
+├── README.md                                  # 中文主入口
+├── README_EN.md                               # 英文主入口
+├── LICENSE                                    # MIT 协议
+├── SECURITY.md                                # 安全模型、run_python 风险与 Token 轮换
+├── docs/
+│   ├── WORKFLOW_MODE.md                       # ⭐ 5 阶段闭环工作模式 SOP
+│   ├── OBSIDIAN_OUTPUT_SPEC.md                # ⭐ Obsidian 软链聚合与四件套输出规范
+│   ├── ARCHITECTURE_AND_SETUP.md              # Tailscale 跨机互联、代理/TUN 避坑与排障
+│   └── MULTI_CLIENT_MCP.md                    # 7 大主流 AI 客户端 MCP 配置模板
+├── solidworks_mcp/                            # 脱敏版 SolidWorks 远程 MCP（Mac + Windows）
+│   ├── server.py                              # Mac 侧纯标准库 MCP 桥接
+│   ├── run.sh                                 # 自适应 Python 路径的启动脚本
+│   ├── config.example.json                    # 配置模板
+│   ├── test_mcp.py                            # 离线 Mock 协议自检
+│   └── windows_agent/                         # Windows 侧 HTTP + COM STA Worker
+├── obsidian-vault-starter/                    # ⭐ 极简 Obsidian 主库骨架与 4 套标准模板
+│   ├── Welcome.md
+│   ├── Projects/_索引.md                      # Dataview 自动聚合看板
+│   ├── Projects/example-project/              # 含设计书、可视化报告、JSON Canvas 白板示范
+│   └── Templates/                             # Design / Benchmark / Visual Progress / Daily 模板
+├── agent-kit/                                 # ⭐ AI 行为固化包（Rules + Skill）
+│   ├── AGENTS.template.md                     # 放入项目根目录的 AGENTS.md 契约模板
+│   └── skills/cad-obsidian-workflow/SKILL.md  # 标准 Agent Skill（可装入各 AI IDE）
+└── scripts/                                   # 一键初始化与脚手架脚本
+    ├── init-mac-client.sh                     # Mac 端一键配置、自检与客户端配置生成
+    ├── link-project-to-vault.sh               # 一键软链项目 docs/ 到 Obsidian Vault
+    └── scaffold-obsidian-report.py            # 一键生成新专题的文档 + Canvas 白板骨架
+```
+
+---
+
+## 10 分钟快速上手
+
+### 第 1 步：Windows 端启动 SolidWorks Worker
+
+1. 安装并登录 [Tailscale for Windows](https://tailscale.com/download/windows)。
+2. 将 `solidworks_mcp/windows_agent/` 复制到 Windows（例如 `C:\sw_mcp\windows_agent\`），用 **64 位 Python 3.10+** 安装依赖：
+   ```powershell
+   cd C:\sw_mcp\windows_agent
+   pip install -r requirements.txt
+   ```
+3. 以**管理员 PowerShell**放行防火墙（仅限 Tailscale 网段 `100.64.0.0/10` 访问 `7879`）：
+   ```powershell
+   New-NetFirewallRule -DisplayName "SolidWorks MCP Worker (Tailscale)" `
+     -Direction Inbound -Protocol TCP -LocalPort 7879 -RemoteAddress 100.64.0.0/10 -Action Allow
+   ```
+4. 启动 SolidWorks（确保与终端权限一致），运行 `.\start_worker.ps1`。首次启动会自动生成高熵随机 Token 写入本地 `worker_token.txt`（已 gitignore），并在终端打印 `Tailscale IPv4` 与 `token`。
+
+### 第 2 步：Mac 端克隆仓库、一键初始化与自检
+
+1. 安装并登录 [Tailscale for macOS](https://tailscale.com/download/mac)（同账号直连，或通过 Tailscale Admin Console 的 **Share** 跨账号共享单台 Windows）。
+2. 在新 Mac 上克隆仓库并执行一键初始化脚本：
+   ```bash
+   git clone https://github.com/liyongzheng666/cad-agent-lab.git
+   cd cad-agent-lab
+   ./scripts/init-mac-client.sh --ip <WIN_TAILSCALE_IP> --token <TOKEN_FROM_WINDOWS>
+   ```
+   脚本会自动修复脚本权限、生成本地 `solidworks_mcp/config.json`、运行 `test_mcp.py` 离线协议自检、执行 `curl --noproxy '*'` 连通性探活，并打印可直接粘贴到 Antigravity / Claude Code / Codex / VS Code 的绝对路径配置。
+
+### 第 3 步：建立极简 Obsidian 活知识库
+
+1. 将 `obsidian-vault-starter/` 复制为你本地的 Obsidian Vault 目录（例如 `~/Obsidian/CAD-Lab-Vault`），在 Obsidian 中打开该目录。
+2. 推荐安装两个极简社区插件与主题：
+   - 主题：**Baseline**（可选，清爽卡片与表格排版）
+   - 插件：**Dataview**（驱动 `Projects/_索引.md` 自动聚合）+ **Style Settings**（可选）
+3. 用软链把你的任意研发项目文档挂载进 Obsidian（零拷贝、改代码库即实时同步）：
+   ```bash
+   ./scripts/link-project-to-vault.sh /path/to/your-project/docs ~/Obsidian/CAD-Lab-Vault your-project
+   ```
+4. 需要启动一个新研究/算法专题时，一键生成标准化四件套骨架（设计书 + 报告 + JSON Canvas 白板 + `assets/`）：
+   ```bash
+   python3 scripts/scaffold-obsidian-report.py \
+     --project-docs /path/to/your-project/docs \
+     --vault-project-name your-project \
+     --slug cliff-fillet-v1 \
+     --title "悬崖边扫描圆角 V1 方案"
+   ```
+
+### 第 4 步：把工作模式固化到 AI Agent
+
+参考 [agent-kit/README.md](./agent-kit/README.md)：
+- 将 `agent-kit/AGENTS.template.md` 复制到你的项目根目录并重命名为 `AGENTS.md`（或 `CLAUDE.md`）；
+- 将 `agent-kit/skills/cad-obsidian-workflow/` 复制或软链到 `~/.gemini/config/skills/`（Antigravity）或 `~/.agents/skills/`（通用 Agent Skill 目录）。
+
+从此以后，你在任意一台 Mac 上开启新对话，AI 都会自动遵循 **5 阶段闭环**、正确规避 SolidWorks COM 陷阱，并在每个里程碑自动产出规范的 Obsidian 笔记与 `.canvas` 架构白板。
+
+---
+
+## 致谢与许可
+
+- 本项目采用 [MIT License](./LICENSE) 开源。
+- 使用前请务必阅读 [SECURITY.md](./SECURITY.md)，切勿将包含真实 Token 的 `config.json` 提交到公开仓库。

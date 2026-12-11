@@ -1,0 +1,76 @@
+# SolidWorks Remote MCP（Mac stdio 桥接 + Windows Tailscale COM Worker）
+
+通过 Tailscale 加密内网，在 macOS 的任意 AI 客户端（Antigravity、Claude Code、Codex、VS Code、Cursor、Gemini CLI、OpenCode 等）中直接驱动远程 Windows 电脑上的 **SolidWorks**（已实测 SolidWorks 2026 / Parasolid）。
+
+## 目录结构
+
+- `server.py` / `run.sh`：Mac 侧 stdio MCP 桥接服务（**纯 Python 标准库，零第三方依赖**，内置绕过系统代理与 `sips` BMP→PNG 转码）
+- `config.example.json`：配置模板（复制为 `config.json` 填入目标 IP 与 Token；`config.json` 每次调用热读取，修改无需重启客户端）
+- `test_mcp.py`：Mac 侧本地 Mock 端到端测试（离线验证 stdio JSON-RPC 与 `sips`）
+- `windows_agent/sw_http_worker.py`：Windows 侧 HTTP + 单线程 STA COM Worker（启动自动解析 `swconst.tlb`）
+- `windows_agent/start_worker.ps1` / `start_worker.bat`：Windows 启动脚本（首次运行自动生成高熵随机 Token 写入本地 `worker_token.txt`）
+- `windows_agent/requirements.txt`：Windows 唯一依赖（`pywin32>=306`）
+
+## 快速部署（3 步）
+
+### 第 1 步：Windows 端启动 Worker
+
+将 `windows_agent/` 复制到 Windows 电脑（例如 `C:\sw_mcp\windows_agent\`）：
+
+```powershell
+cd C:\sw_mcp\windows_agent
+pip install -r requirements.txt
+```
+
+以**管理员 PowerShell**放行防火墙（仅允许 Tailscale 网段 `100.64.0.0/10` 访问 TCP `7879`）：
+
+```powershell
+New-NetFirewallRule -DisplayName "SolidWorks MCP Worker (Tailscale)" `
+  -Direction Inbound -Protocol TCP -LocalPort 7879 -RemoteAddress 100.64.0.0/10 -Action Allow
+```
+
+打开 SolidWorks（确保与终端权限一致：同为普通权限或同为管理员），然后运行：
+
+```powershell
+.\start_worker.ps1
+```
+
+首次运行会自动生成随机 Token 保存到 `worker_token.txt`（已加入 `.gitignore`），并在终端打印 `Tailscale IPv4` 和 `token`。
+
+### 第 2 步：Mac 端初始化配置
+
+```bash
+chmod +x run.sh test_mcp.py
+cp config.example.json config.json
+```
+
+编辑 `config.json`，填入第 1 步输出的 Windows Tailscale IP 和 Token：
+
+```json
+{
+  "base_url": "http://100.x.y.z:7879",
+  "token": "<YOUR_32_HEX_TOKEN>",
+  "timeout_s": 60
+}
+```
+
+### 第 3 步：验证连通性与本地协议
+
+```bash
+# 1. 验证 Mac 本地 stdio MCP 与 sips（离线 Mock）
+python3 test_mcp.py
+
+# 2. 验证 Tailscale 网络与 Windows Worker（务必加 --noproxy '*'）
+curl --noproxy '*' -sS http://100.x.y.z:7879/health
+```
+
+> 完整的架构细节、代理软件 TUN 避坑、跨账号共享及全客户端注册指南见上层目录：[docs/ARCHITECTURE_AND_SETUP.md](../docs/ARCHITECTURE_AND_SETUP.md) 与 [docs/MULTI_CLIENT_MCP.md](../docs/MULTI_CLIENT_MCP.md)。
+
+## 暴露的 15 个 MCP 工具
+
+所有线性尺寸/坐标统一使用 **mm**，角度使用 **deg**（Worker 自动与 SolidWorks COM 的米/弧度互转），全部工具均支持可选 `timeout_s`（1~300s）：
+
+- **会话与文件**：`version`、`list_documents`、`open_file`（支持 `local_path` 自动 Base64 上传或 `remote_path`）、`close_document`、`export_file`（`step` / `x_t` / `sldprt` / `stl` 自动回传至 Mac）、`screenshot`（自动切标准视角并 BMP→PNG）
+- **特征、尺寸与配置**：`list_features`、`list_dimensions`（递归扫描被吸收的子草图，返回 `is_driving` / `parent_feature`）、`set_dimension`（支持 `config_scope`: `this` / `all` 与写状态校验）、`configurations`（`list` / `switch` / `create` / `delete`）、`rebuild`
+- **拓扑与圆角**：`inspect_body`（体积/表面积/质心/包围盒/边表）、`create_fillet`（支持按点坐标或 1-based 边索引选边及 `overflow_type`）、`modify_fillet`
+- **高级脚本**：`run_python`（Windows STA 线程内直接执行 Python，注入 `sw` / `doc` / `swconst` / `helpers`）
