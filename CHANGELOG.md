@@ -1,0 +1,46 @@
+# Changelog / 更新说明
+
+All notable changes to **CAD-Agent-Lab** are documented in this file.
+
+## [v0.2.0] - 2026-12-16
+
+### Added — Siemens NX Remote MCP (`nx_mcp/`, `:7880`, 16 Tools)
+- **Route B2 Persistent Headless Daemon (`run_journal.exe`)**: Single license checkout, zero GUI modal interference, reuses NX's bundled Python runtime with zero extra pip installs, strictly serializes `NXOpen`/`UFSession` calls on NX's main thread.
+- **Optional Route B1 GUI Bridge (`start_gui_bridge.py`)**: Launchable via `Alt+F8` inside NX GUI with a 20ms non-blocking Tkinter event pump to unlock native `screenshot`.
+- **16 Standardized MCP Tools**:
+  - Session & I/O: `version`, `list_documents`, `open_file` (`.step`/`.stp`/`.x_t`/`.x_b`/`.prt` with Base64 upload), `close_document` (`close_all`), `export_file` (`step`/`step214`/`step242`/`x_t`/`prt`/`stl`, `include_sheets`), `screenshot`.
+  - Inspection & Headless Mesh: `inspect_body`, `list_features`, `get_tess_triangles` (`UFSession.Facet` + `uf.Obj.DeleteObject` cleanup).
+  - Blending, Chamfering & Feature Ops: `create_edge_blend` (5-state diagnostics, `CliffEdges`, 8 `overflow_option` modes, `dry_run`, `rollback_on_fail`), `bisect_edge_blend_radius` (single-RPC in-memory `UndoMark` binary search for $R_{\max}$), `create_face_blend` (default `no_trim` untrimmed sheet-body autopsy), `create_chamfer` (`symmetric` / `two_offsets` / `offset_and_angle`), `modify_feature` (`suppress` / `unsuppress` / `delete`).
+  - Snapshots & Scripting: `undo_mark`, `run_python`.
+- **Dual-Worker Tailscale Watchdog & Autostart**: Added `nx_mcp/windows_agent/cad_mcp_watchdog.ps1` and `install_autostart.ps1` (no admin required) to monitor and auto-restart both SolidWorks (`:7879`) and Siemens NX (`:7880`).
+- **Offline End-to-End Verification (`nx_mcp/test_mcp.py`)**: Exercises stdio JSON-RPC, Keep-Alive, and the real `nx_http_worker.py` against an in-memory Fake `NXOpen`/`UFSession` across all 16 tools.
+
+### Changed — SolidWorks Remote MCP Parity Upgrade (`solidworks_mcp/`, `:7879`, 15 → 18 Tools)
+- **3 New MCP Tools**:
+  - `bisect_fillet_radius`: Single-RPC binary search for critical failure radius $R_{\max}$ with automatic feature rollback per probe.
+  - `create_chamfer`: Supports `symmetric`, `two_offsets`, and `offset_and_angle` with 5-state diagnostics and `dry_run`/`rollback_on_fail`.
+  - `get_tess_triangles`: Extracts lightweight triangulated meshes in mm directly via `IFace2.GetTessTriangles` (immune to Windows lock-screen black screenshots).
+- **Unified 5-State Diagnostic Contract**: `create_fillet` and `create_chamfer` now return `OK | WARN_OK | REFUSED | SILENT_NOOP`, `GetWhatsWrong()` details, pre/post geometry & topology `delta`, plus `dry_run` and `rollback_on_fail`.
+- **Transport, Queue & Lifecycle Parity**:
+  - Upgraded Mac bridge (`server.py`) and Windows worker (`sw_http_worker.py`) to **HTTP/1.1 Keep-Alive** with automatic reconnect retry and proxy bypass.
+  - Added queue saturation guard (`MAX_QUEUE_DEPTH=4` → HTTP `503`), live busy/pending metrics on `GET /health`, and Bearer-authenticated `POST /shutdown`.
+  - Added isolated `%TEMP%\cad_mcp_stage\sw` staging with unique filenames and automatic TTL/count cleanup.
+  - Hardened `start_worker.ps1` to bind strictly to Tailscale IPv4 by default (falling back to `127.0.0.1`), keeping auto-generated gitignored `worker_token.txt`.
+  - Added optional Windows-side Pillow PNG compression in `screenshot` (falling back to BMP + macOS `sips`), plus placeholder token protection in `server.py`.
+
+### Added — Tri-Kernel Verification & Multi-Target CLI
+- **Concurrent Tri-Kernel Runner (`scripts/tri-kernel-verify.py`)**: Runs the same STEP model and 3D edge coordinates concurrently across SolidWorks (`:7879`), Siemens NX (`:7880`), and optional local FreeCAD/OCCT (`--fc-cmd` / `$FC_CMD_SH`), with local OCCT `isValid()` + `BOPCheck` for the 5th state (`INVALID_RESULT`).
+- **Multi-Target Mac Initializer (`scripts/init-mac-client.sh`)**: Added `--target solidworks|nx|all`, `--sw-token`, `--nx-token`, `--sw-port`, and `--nx-port` while remaining fully backwards-compatible with v0.1.0 flags.
+- **Docs, Security & Agent-Kit Sync**: Updated `README.md`, `README_EN.md`, `SECURITY.md`, `docs/ARCHITECTURE_AND_SETUP.md`, `docs/MULTI_CLIENT_MCP.md`, `docs/WORKFLOW_MODE.md`, `agent-kit/AGENTS.template.md`, and `agent-kit/skills/cad-obsidian-workflow/SKILL.md` for dual commercial CAD oracles.
+
+---
+
+## [v0.1.0] - 2026-12-11
+
+### Added
+- Initial open-source release of **CAD-Agent-Lab** (`a68e73f`):
+  - Sanitized `solidworks_mcp/` remote MCP (15 tools, Mac stdlib stdio bridge + Windows STA COM worker + auto-generated `worker_token.txt`).
+  - 5-phase F-O-D-I-K workflow SOP, multi-client MCP setup guides, and Tailscale architecture handbook.
+  - `obsidian-vault-starter/` (Dataview MOC index, 4 templates, JSON Canvas 1.0 whiteboard sample).
+  - `agent-kit/` (`AGENTS.template.md` + `cad-obsidian-workflow` Agent Skill).
+  - `scripts/init-mac-client.sh`, `scripts/link-project-to-vault.sh`, and `scripts/scaffold-obsidian-report.py`.

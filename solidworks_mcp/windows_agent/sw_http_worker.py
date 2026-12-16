@@ -14,7 +14,9 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import traceback
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -24,7 +26,13 @@ from win32com.client import VARIANT
 
 MM_TO_M = 1e-3
 M_TO_MM = 1000.0
-STAGE_DIR = os.path.join(tempfile.gettempdir(), "sw_mcp_stage")
+MAX_QUEUE_DEPTH = 4
+STAGE_MAX_FILES = 80
+STAGE_MAX_AGE_S = 3600.0
+STAGE_DIR = os.environ.get(
+    "SW_STAGE_DIR",
+    os.path.join(tempfile.gettempdir(), "cad_mcp_stage", "sw"),
+)
 
 # Verified baseline constants; augmented dynamically from swconst.tlb at runtime.
 FALLBACK_CONSTS: dict[str, int] = {
@@ -56,6 +64,12 @@ FALLBACK_CONSTS: dict[str, int] = {
     "swStandardViews_e_Bottom": 6,
     "swStandardViews_e_Isometric": 7,
     "swRebuildAll": 1,
+    "swChamferAngleDistance": 1,
+    "swChamferDistanceDistance": 2,
+    "swChamferEqualDistance": 16,
+    "swFeatureChamferFlipDirection": 1,
+    "swFeatureChamferKeepFeature": 2,
+    "swFeatureChamferTangentPropagation": 4,
 }
 
 DOC_TYPE_NAMES = {
@@ -146,6 +160,43 @@ def _load_swconst_from_tlb(sw_app: Any) -> dict[str, int]:
     return consts
 
 
+def _unique_stage_path(prefix: str, ext: str) -> str:
+    os.makedirs(STAGE_DIR, exist_ok=True)
+    ext_clean = ext if ext.startswith(".") else f".{ext}"
+    return os.path.join(STAGE_DIR, f"{prefix}_{uuid.uuid4().hex[:10]}{ext_clean}")
+
+
+def _cleanup_stage_dir(protected_paths: set[str] | None = None) -> int:
+    if not os.path.isdir(STAGE_DIR):
+        return 0
+    protected = {os.path.normcase(os.path.abspath(p)) for p in (protected_paths or set()) if p}
+    now = time.time()
+    entries: list[tuple[float, str]] = []
+    for name in os.listdir(STAGE_DIR):
+        full = os.path.join(STAGE_DIR, name)
+        if not os.path.isfile(full):
+            continue
+        if os.path.normcase(os.path.abspath(full)) in protected:
+            continue
+        try:
+            entries.append((os.path.getmtime(full), full))
+        except OSError:
+            continue
+    entries.sort(key=lambda x: x[0])
+    removed = 0
+    for mtime, full in entries:
+        age = now - mtime
+        if age < 60.0:
+            continue
+        if age > STAGE_MAX_AGE_S or (len(entries) - removed) > STAGE_MAX_FILES:
+            try:
+                os.remove(full)
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
 class _StaTask:
     def __init__(self, action: str, params: dict[str, Any]) -> None:
         self.action = action
@@ -163,11 +214,39 @@ class SolidWorksStaWorker:
         self._swconst: dict[str, int] = dict(FALLBACK_CONSTS)
         self._thread_id: int | None = None
         self._ready = threading.Event()
+        self._state_lock = threading.Lock()
+        self._busy_action: str | None = None
+        self._busy_since: float | None = None
+        self._pending_count = 0
         self._thread = threading.Thread(target=self._loop, name="sw-sta-worker", daemon=True)
         self._thread.start()
         self._ready.wait(timeout=10.0)
 
+    def health_state(self) -> dict[str, Any]:
+        with self._state_lock:
+            busy_s = round(time.time() - self._busy_since, 2) if self._busy_since else 0.0
+            return {
+                "busy": self._busy_action is not None,
+                "busy_action": self._busy_action,
+                "busy_seconds": busy_s,
+                "pending_count": self._pending_count,
+            }
+
     def execute(self, action: str, params: dict[str, Any], timeout_s: float) -> dict[str, Any]:
+        with self._state_lock:
+            if self._pending_count >= MAX_QUEUE_DEPTH:
+                busy_s = round(time.time() - self._busy_since, 2) if self._busy_since else 0.0
+                return {
+                    "ok": False,
+                    "http_status": 503,
+                    "error": (
+                        f"SolidWorks worker queue saturated (pending={self._pending_count}, "
+                        f"busy_action={self._busy_action}, busy_s={busy_s}s)."
+                    ),
+                    "busy_action": self._busy_action,
+                    "busy_seconds": busy_s,
+                }
+            self._pending_count += 1
         task = _StaTask(action, params)
         self._queue.put(task)
         if not task.done.wait(timeout=timeout_s):
@@ -190,16 +269,27 @@ class SolidWorksStaWorker:
                 task = self._queue.get()
                 if task is None:
                     break
+                t0 = time.perf_counter()
+                with self._state_lock:
+                    self._busy_action = task.action
+                    self._busy_since = time.time()
                 try:
                     res = self._dispatch(task.action, task.params)
+                    if isinstance(res, dict):
+                        res.setdefault("elapsed_ms", round((time.perf_counter() - t0) * 1000.0, 2))
                     task.response = {"ok": True, "result": res}
                 except Exception as exc:
                     task.response = {
                         "ok": False,
                         "error": str(exc),
                         "traceback": traceback.format_exc(limit=8),
+                        "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
                     }
                 finally:
+                    with self._state_lock:
+                        self._busy_action = None
+                        self._busy_since = None
+                        self._pending_count = max(0, self._pending_count - 1)
                     task.done.set()
         finally:
             self._sw = None
@@ -330,8 +420,9 @@ class SolidWorksStaWorker:
         except Exception:
             return "unknown"
 
-    def _edge_endpoints_and_length_mm(self, edge: Any) -> tuple[list[float], list[float], list[float], float]:
-        curve = _get0(edge, "GetCurve")
+    def _edge_endpoints_and_length_mm(self, edge: Any, curve: Any = None) -> tuple[list[float], list[float], list[float], float]:
+        if curve is None:
+            curve = _get0(edge, "GetCurve")
         # ICurveParamData / GetCurveParams3 or Evaluate2
         u_min = 0.0
         u_max = 1.0
@@ -387,7 +478,8 @@ class SolidWorksStaWorker:
             edge_items: list[dict[str, Any]] = []
             if include_edges:
                 for e_idx, edge in enumerate(edges[:max_edges], start=1):
-                    p0, pm, p1, length_mm = self._edge_endpoints_and_length_mm(edge)
+                    curve = _get0(edge, "GetCurve")
+                    p0, pm, p1, length_mm = self._edge_endpoints_and_length_mm(edge, curve=curve)
                     adj_types: list[str] = []
                     try:
                         adj = _as_list(_get0(edge, "GetTwoAdjacentFaces2"))
@@ -399,7 +491,7 @@ class SolidWorksStaWorker:
                     edge_items.append(
                         {
                             "index": e_idx,
-                            "curve_type": self._edge_curve_type_name(_get0(edge, "GetCurve")),
+                            "curve_type": self._edge_curve_type_name(curve),
                             "start_mm": p0,
                             "mid_mm": pm,
                             "end_mm": p1,
@@ -446,7 +538,7 @@ class SolidWorksStaWorker:
         dz = (float(closest[2]) - pt_m[2]) * M_TO_MM
         return math.sqrt(dx * dx + dy * dy + dz * dz)
 
-    def _select_edges(self, doc: Any, edge_points: list[list[float]] | None, edge_indices: list[int] | None) -> list[int]:
+    def _select_edges(self, doc: Any, edge_points: list[list[float]] | None, edge_indices: list[int] | None, mark: int = 1) -> list[int]:
         all_edges = self._all_edges(doc)
         if not all_edges:
             raise RuntimeError("No edges found on solid bodies.")
@@ -479,7 +571,7 @@ class SolidWorksStaWorker:
         doc.ClearSelection2(True)
         sel_mgr = doc.SelectionManager
         sel_data = _get0(sel_mgr, "CreateSelectData")
-        sel_data.Mark = 1
+        sel_data.Mark = mark
 
         for idx in chosen_indices:
             ent = all_edges[idx - 1]
@@ -561,10 +653,86 @@ class SolidWorksStaWorker:
                 disp_dim = feat.GetNextDisplayDimension(disp_dim)
         return dims
 
+    def _collect_whats_wrong(self, doc: Any) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        try:
+            ext = doc.Extension
+            res = ext.GetWhatsWrong()
+            # pywin32 may return (ok, items, codes, warnings) or tuple of arrays
+            if isinstance(res, tuple) and len(res) >= 4:
+                items = _as_list(res[1])
+                codes = _as_list(res[2])
+                warns = _as_list(res[3])
+                for i in range(max(len(items), len(codes))):
+                    item = items[i] if i < len(items) else None
+                    code = int(codes[i]) if i < len(codes) and codes[i] is not None else 0
+                    is_warn = bool(warns[i]) if i < len(warns) else False
+                    iname = ""
+                    try:
+                        iname = str(item.Name) if item is not None and hasattr(item, "Name") else ""
+                    except Exception:
+                        pass
+                    out.append({"feature": iname, "error_code": code, "is_warning": is_warn})
+        except Exception:
+            pass
+        return out
+
+    def _aggregate_metrics(self, summary: dict[str, Any] | None) -> dict[str, float | int]:
+        vol = 0.0
+        area = 0.0
+        faces = 0
+        edges = 0
+        for b in (summary or {}).get("bodies", []):
+            if b.get("volume_mm3") is not None:
+                vol += float(b["volume_mm3"])
+            if b.get("surface_area_mm2") is not None:
+                area += float(b["surface_area_mm2"])
+            faces += int(b.get("face_count", 0))
+            edges += int(b.get("edge_count", 0))
+        return {"vol": vol, "area": area, "faces": faces, "edges": edges}
+
+    def _compute_delta(self, before: dict[str, Any] | None, after: dict[str, Any] | None) -> dict[str, Any]:
+        mb = self._aggregate_metrics(before)
+        ma = self._aggregate_metrics(after)
+        return {
+            "dVol": round(float(ma["vol"]) - float(mb["vol"]), 6),
+            "dArea": round(float(ma["area"]) - float(mb["area"]), 6),
+            "dFaces": int(ma["faces"]) - int(mb["faces"]),
+            "dEdges": int(ma["edges"]) - int(mb["edges"]),
+            "dBodies": int((after or {}).get("body_count", 0)) - int((before or {}).get("body_count", 0)),
+        }
+
+    def _classify_5state(self, delta: dict[str, Any], errors: list[dict[str, Any]], whats_wrong: list[dict[str, Any]]) -> str:
+        changed = (
+            abs(float(delta.get("dVol", 0.0))) > 1e-6
+            or abs(float(delta.get("dArea", 0.0))) > 1e-6
+            or int(delta.get("dFaces", 0)) != 0
+            or int(delta.get("dEdges", 0)) != 0
+        )
+        if not changed:
+            return "SILENT_NOOP"
+        if errors or whats_wrong:
+            return "WARN_OK"
+        return "OK"
+
+    def _delete_feature_by_name(self, doc: Any, fname: str) -> bool:
+        try:
+            feat = doc.FeatureByName(fname)
+            if feat is None:
+                return False
+            doc.ClearSelection2(True)
+            feat.Select2(False, 0)
+            ok = bool(doc.Extension.DeleteSelection2(0))
+            doc.ForceRebuild3(False)
+            return ok
+        except Exception:
+            return False
+
     def _rebuild_and_report(self, doc: Any) -> dict[str, Any]:
         rebuilt = bool(doc.ForceRebuild3(False))
         features = self._list_features_internal(doc)
         errors = [f for f in features if f["has_error"]]
+        whats_wrong = self._collect_whats_wrong(doc)
         body_summary = None
         if int(_get0(doc, "GetType")) == self._swconst["swDocPART"]:
             body_summary = self._inspect_body_internal(doc, include_edges=False)
@@ -572,6 +740,7 @@ class SolidWorksStaWorker:
             "rebuilt": rebuilt,
             "error_count": len(errors),
             "feature_errors": errors,
+            "whats_wrong": whats_wrong,
             "body_summary": body_summary,
         }
 
@@ -599,7 +768,8 @@ class SolidWorksStaWorker:
             os.makedirs(STAGE_DIR, exist_ok=True)
             if params.get("file_b64"):
                 fname = os.path.basename(str(params.get("filename") or "model.step"))
-                target_path = os.path.join(STAGE_DIR, fname)
+                stem, ext_raw = os.path.splitext(fname)
+                target_path = _unique_stage_path(stem or "model", ext_raw or ".step")
                 with open(target_path, "wb") as fh:
                     fh.write(base64.b64decode(params["file_b64"]))
             else:
@@ -632,6 +802,10 @@ class SolidWorksStaWorker:
             except Exception:
                 pass
 
+            protected = {str(_get0(d, "GetPathName") or "") for d in self._open_docs_list(sw)}
+            protected.add(target_path)
+            _cleanup_stage_dir(protected_paths=protected)
+
             return {
                 "opened_path": target_path,
                 "errors": err_code,
@@ -656,6 +830,8 @@ class SolidWorksStaWorker:
             if params.get("save"):
                 target.Save3(self._swconst["swSaveAsOptions_Silent"], _byref_i4(0), _byref_i4(0))
             sw.QuitDoc(doc_title)
+            protected = {str(_get0(d, "GetPathName") or "") for d in self._open_docs_list(sw)}
+            _cleanup_stage_dir(protected_paths=protected)
             return {"closed": doc_title}
 
         if action == "export_file":
@@ -671,21 +847,33 @@ class SolidWorksStaWorker:
                 out_path = os.path.abspath(str(remote_path))
                 os.makedirs(os.path.dirname(out_path), exist_ok=True)
             else:
-                out_path = os.path.join(STAGE_DIR, f"sw_export_{os.getpid()}{ext_map[fmt]}")
+                out_path = _unique_stage_path("sw_export", ext_map[fmt])
 
             err_ref = _byref_i4(0)
             warn_ref = _byref_i4(0)
-            ok = bool(
-                doc.Extension.SaveAs3(
-                    out_path,
-                    self._swconst["swSaveAsCurrentVersion"],
-                    self._swconst["swSaveAsOptions_Silent"],
-                    None,
-                    None,
-                    err_ref,
-                    warn_ref,
+            null_disp = VARIANT(pythoncom.VT_DISPATCH, None)
+            try:
+                ok = bool(
+                    doc.Extension.SaveAs3(
+                        out_path,
+                        self._swconst["swSaveAsCurrentVersion"],
+                        self._swconst["swSaveAsOptions_Silent"],
+                        null_disp,
+                        null_disp,
+                        err_ref,
+                        warn_ref,
+                    )
                 )
-            )
+            except Exception:
+                ok = bool(
+                    doc.SaveAs4(
+                        out_path,
+                        self._swconst["swSaveAsCurrentVersion"],
+                        self._swconst["swSaveAsOptions_Silent"],
+                        err_ref,
+                        warn_ref,
+                    )
+                )
             if not ok or not os.path.isfile(out_path):
                 raise RuntimeError(
                     f"SaveAs3 failed for '{out_path}' (errors={_byref_val(err_ref)}, warnings={_byref_val(warn_ref)})."
@@ -714,16 +902,33 @@ class SolidWorksStaWorker:
             width = int(params.get("width") or 1280)
             height = int(params.get("height") or 800)
             os.makedirs(STAGE_DIR, exist_ok=True)
-            bmp_path = os.path.join(STAGE_DIR, f"sw_view_{os.getpid()}.bmp")
+            bmp_path = _unique_stage_path("sw_view", ".bmp")
             if not bool(doc.SaveBMP(bmp_path, width, height)) or not os.path.isfile(bmp_path):
                 raise RuntimeError("SolidWorks SaveBMP failed.")
-            with open(bmp_path, "rb") as fh:
-                raw = fh.read()
+            img_fmt = "bmp"
+            raw = b""
+            try:
+                from PIL import Image
+                import io
+
+                with Image.open(bmp_path) as im:
+                    buf = io.BytesIO()
+                    im.save(buf, format="PNG", optimize=True)
+                    raw = buf.getvalue()
+                    img_fmt = "png"
+            except Exception:
+                with open(bmp_path, "rb") as fh:
+                    raw = fh.read()
+                img_fmt = "bmp"
+            try:
+                os.remove(bmp_path)
+            except OSError:
+                pass
             return {
                 "width": width,
                 "height": height,
                 "view": view,
-                "image_format": "bmp",
+                "image_format": img_fmt,
                 "image_b64": base64.b64encode(raw).decode("ascii"),
             }
 
@@ -864,7 +1069,10 @@ class SolidWorksStaWorker:
             if overflow_key not in OVERFLOW_MAP:
                 raise ValueError(f"Unsupported overflow_type: {overflow_key}")
             overflow_val = self._swconst[OVERFLOW_MAP[overflow_key]]
+            dry_run = bool(params.get("dry_run", False))
+            rollback_on_fail = bool(params.get("rollback_on_fail", True)) or dry_run
 
+            before_summary = self._inspect_body_internal(doc, include_edges=False)
             selected_indices = self._select_edges(
                 doc,
                 params.get("edge_points"),
@@ -890,21 +1098,249 @@ class SolidWorksStaWorker:
             feat = fm.CreateFeature(fdata)
             doc.ClearSelection2(True)
             if feat is None:
-                raise RuntimeError(
-                    f"CreateFeature(fillet) returned None (radius_mm={radius_mm}, overflow={overflow_key}, edges={selected_indices})."
-                )
+                whats_wrong = self._collect_whats_wrong(doc)
+                err_code = whats_wrong[0]["error_code"] if whats_wrong else -1
+                return {
+                    "status": "REFUSED",
+                    "error_code": err_code,
+                    "error_message": f"CreateFeature(fillet) returned None (radius_mm={radius_mm}, overflow={overflow_key}, edges={selected_indices}).",
+                    "whats_wrong": whats_wrong,
+                    "feature_name": "",
+                    "selected_edge_indices": selected_indices,
+                    "radius_mm": radius_mm,
+                    "overflow_type": overflow_key,
+                    "delta": {"dVol": 0.0, "dArea": 0.0, "dFaces": 0, "dEdges": 0, "dBodies": 0},
+                    "body_summary": before_summary,
+                    "rolled_back": True,
+                }
             if params.get("name"):
                 try:
                     feat.Name = str(params["name"])
                 except Exception:
                     pass
 
+            fname = str(feat.Name or "")
             report = self._rebuild_and_report(doc)
-            report["feature_name"] = str(feat.Name or "")
-            report["selected_edge_indices"] = selected_indices
-            report["radius_mm"] = radius_mm
-            report["overflow_type"] = overflow_key
+            delta = self._compute_delta(before_summary, report.get("body_summary"))
+            status = self._classify_5state(delta, report["feature_errors"], report["whats_wrong"])
+            if status == "SILENT_NOOP" and report["error_count"] > 0:
+                status = "REFUSED"
+            err_code = 0
+            err_msg = ""
+            if report["feature_errors"]:
+                err_code = int(report["feature_errors"][0].get("error_code") or 0)
+                err_msg = f"Rebuild error on {report['feature_errors'][0].get('name')}: code={err_code}"
+            elif report["whats_wrong"]:
+                err_code = int(report["whats_wrong"][0].get("error_code") or 0)
+                err_msg = f"WhatsWrong on {report['whats_wrong'][0].get('feature')}: code={err_code}"
+
+            rolled_back = False
+            if dry_run or (rollback_on_fail and status == "REFUSED"):
+                rolled_back = self._delete_feature_by_name(doc, fname)
+
+            report.update(
+                {
+                    "status": status,
+                    "error_code": err_code,
+                    "error_message": err_msg,
+                    "feature_name": fname,
+                    "selected_edge_indices": selected_indices,
+                    "radius_mm": radius_mm,
+                    "overflow_type": overflow_key,
+                    "delta": delta,
+                    "rolled_back": rolled_back,
+                }
+            )
             return report
+
+        if action == "bisect_fillet_radius":
+            doc = self._active_doc()
+            r_low = float(params["r_min_mm"])
+            r_high = float(params["r_max_mm"])
+            tol_mm = max(1e-4, float(params.get("tol_mm", 0.05)))
+            max_iters = max(1, min(int(params.get("max_iters", 12)), 25))
+            if r_low <= 0.0 or r_high <= r_low:
+                raise ValueError("Require 0 < r_min_mm < r_max_mm.")
+
+            probes: list[dict[str, Any]] = []
+            selected_indices: list[int] = []
+
+            def _probe(r_val: float) -> dict[str, Any]:
+                nonlocal selected_indices
+                p = dict(params)
+                p["radius_mm"] = r_val
+                p["dry_run"] = True
+                p["rollback_on_fail"] = True
+                res = self._dispatch("create_fillet", p)
+                if not selected_indices:
+                    selected_indices = list(res.get("selected_edge_indices") or [])
+                ok_flag = res.get("status") in ("OK", "WARN_OK")
+                probes.append(
+                    {
+                        "radius_mm": round(r_val, 6),
+                        "status": res.get("status"),
+                        "error_code": res.get("error_code", 0),
+                        "error_message": res.get("error_message", ""),
+                        "dVol": (res.get("delta") or {}).get("dVol", 0.0),
+                    }
+                )
+                return {"ok": ok_flag, "raw": res}
+
+            if not _probe(r_low)["ok"]:
+                return {
+                    "bracketed": False,
+                    "reason": "r_min_mm already failed",
+                    "r_max_ok_mm": None,
+                    "r_min_fail_mm": round(r_low, 6),
+                    "selected_edge_indices": selected_indices,
+                    "probes": probes,
+                }
+            if _probe(r_high)["ok"]:
+                return {
+                    "bracketed": False,
+                    "reason": "r_max_mm still succeeded",
+                    "r_max_ok_mm": round(r_high, 6),
+                    "r_min_fail_mm": None,
+                    "selected_edge_indices": selected_indices,
+                    "probes": probes,
+                }
+            lo, hi = r_low, r_high
+            for _ in range(max_iters):
+                if (hi - lo) <= tol_mm:
+                    break
+                mid = 0.5 * (lo + hi)
+                if _probe(mid)["ok"]:
+                    lo = mid
+                else:
+                    hi = mid
+            return {
+                "bracketed": True,
+                "r_max_ok_mm": round(lo, 6),
+                "r_min_fail_mm": round(hi, 6),
+                "gap_mm": round(hi - lo, 6),
+                "selected_edge_indices": selected_indices,
+                "probe_count": len(probes),
+                "probes": probes,
+            }
+
+        if action == "create_chamfer":
+            doc = self._active_doc()
+            mode_key = str(params.get("mode") or "symmetric").lower()
+            d1_mm = float(params["distance1_mm"])
+            d2_mm = float(params.get("distance2_mm") if params.get("distance2_mm") is not None else d1_mm)
+            angle_deg = float(params.get("angle_deg") if params.get("angle_deg") is not None else 45.0)
+            dry_run = bool(params.get("dry_run", False))
+            rollback_on_fail = bool(params.get("rollback_on_fail", True)) or dry_run
+
+            before_summary = self._inspect_body_internal(doc, include_edges=False)
+            selected_indices = self._select_edges(
+                doc,
+                params.get("edge_points"),
+                params.get("edge_indices"),
+                mark=0,
+            )
+
+            opts_mask = 0
+            if bool(params.get("flip_direction", False)):
+                opts_mask |= int(self._swconst.get("swFeatureChamferFlipDirection", 1))
+            if bool(params.get("keep_features", True)):
+                opts_mask |= int(self._swconst.get("swFeatureChamferKeepFeature", 2))
+            if bool(params.get("tangent_propagation", False)):
+                opts_mask |= int(self._swconst.get("swFeatureChamferTangentPropagation", 4))
+
+            # InsertFeatureChamfer(Options, ChamferType, Width, Angle, OtherDist, V1, V2, V3)
+            if mode_key in ("symmetric", "equal"):
+                ch_type = int(self._swconst.get("swChamferAngleDistance", 1))
+                w_m = d1_mm * MM_TO_M
+                ang_rad = math.radians(45.0)
+                other_dist_m = 0.0
+            elif mode_key in ("two_offsets", "asymmetric", "distance_distance"):
+                ch_type = int(self._swconst.get("swChamferDistanceDistance", 2))
+                w_m = d1_mm * MM_TO_M
+                ang_rad = 0.0
+                other_dist_m = d2_mm * MM_TO_M
+            elif mode_key in ("offset_and_angle", "distance_angle"):
+                ch_type = int(self._swconst.get("swChamferAngleDistance", 1))
+                w_m = d1_mm * MM_TO_M
+                ang_rad = math.radians(angle_deg)
+                other_dist_m = 0.0
+            else:
+                raise ValueError(f"Unsupported chamfer mode: {mode_key}")
+
+            fm = doc.FeatureManager
+            feat = fm.InsertFeatureChamfer(opts_mask, ch_type, w_m, ang_rad, other_dist_m, 0.0, 0.0, 0.0)
+            doc.ClearSelection2(True)
+            if feat is None:
+                whats_wrong = self._collect_whats_wrong(doc)
+                err_code = whats_wrong[0]["error_code"] if whats_wrong else -1
+                return {
+                    "status": "REFUSED",
+                    "error_code": err_code,
+                    "error_message": f"InsertFeatureChamfer returned None (mode={mode_key}, d1={d1_mm}, d2={d2_mm}, angle={angle_deg}).",
+                    "whats_wrong": whats_wrong,
+                    "feature_name": "",
+                    "selected_edge_indices": selected_indices,
+                    "mode": mode_key,
+                    "distance1_mm": d1_mm,
+                    "distance2_mm": d2_mm,
+                    "angle_deg": angle_deg,
+                    "delta": {"dVol": 0.0, "dArea": 0.0, "dFaces": 0, "dEdges": 0, "dBodies": 0},
+                    "body_summary": before_summary,
+                    "rolled_back": True,
+                }
+            fname = str(feat.Name or "")
+            report = self._rebuild_and_report(doc)
+            delta = self._compute_delta(before_summary, report.get("body_summary"))
+            status = self._classify_5state(delta, report["feature_errors"], report["whats_wrong"])
+            if status == "SILENT_NOOP" and report["error_count"] > 0:
+                status = "REFUSED"
+            err_code = int(report["feature_errors"][0]["error_code"]) if report["feature_errors"] else (
+                int(report["whats_wrong"][0]["error_code"]) if report["whats_wrong"] else 0
+            )
+            err_msg = f"Rebuild error code={err_code}" if err_code else ""
+            rolled_back = False
+            if dry_run or (rollback_on_fail and status == "REFUSED"):
+                rolled_back = self._delete_feature_by_name(doc, fname)
+            report.update(
+                {
+                    "status": status,
+                    "error_code": err_code,
+                    "error_message": err_msg,
+                    "feature_name": fname,
+                    "selected_edge_indices": selected_indices,
+                    "mode": mode_key,
+                    "distance1_mm": d1_mm,
+                    "distance2_mm": d2_mm,
+                    "angle_deg": angle_deg,
+                    "delta": delta,
+                    "rolled_back": rolled_back,
+                }
+            )
+            return report
+
+        if action == "get_tess_triangles":
+            doc = self._active_doc()
+            max_triangles = int(params.get("max_triangles") or 50000)
+            no_conversion = bool(params.get("no_conversion", True))
+            bodies = _as_list(doc.GetBodies2(self._swconst["swSolidBody"], True))
+            tris: list[list[list[float]]] = []
+            for body in bodies:
+                for face in _as_list(_get0(body, "GetFaces")):
+                    raw_arr = face.GetTessTriangles(no_conversion)
+                    if not raw_arr:
+                        continue
+                    floats = list(raw_arr)
+                    n_floats = len(floats)
+                    idx = 0
+                    while idx + 8 < n_floats and len(tris) < max_triangles:
+                        v0 = [round(float(floats[idx]) * M_TO_MM, 4), round(float(floats[idx + 1]) * M_TO_MM, 4), round(float(floats[idx + 2]) * M_TO_MM, 4)]
+                        v1 = [round(float(floats[idx + 3]) * M_TO_MM, 4), round(float(floats[idx + 4]) * M_TO_MM, 4), round(float(floats[idx + 5]) * M_TO_MM, 4)]
+                        v2 = [round(float(floats[idx + 6]) * M_TO_MM, 4), round(float(floats[idx + 7]) * M_TO_MM, 4), round(float(floats[idx + 8]) * M_TO_MM, 4)]
+                        tris.append([v0, v1, v2])
+                        idx += 9
+                    if len(tris) >= max_triangles:
+                        break
+            return {"triangle_count": len(tris), "truncated": len(tris) >= max_triangles, "triangles": tris}
 
         if action == "modify_fillet":
             doc = self._active_doc()
@@ -981,64 +1417,80 @@ class SolidWorksStaWorker:
         raise ValueError(f"Unknown action: {action}")
 
 
-def make_handler(worker: SolidWorksStaWorker, token: str):
+def make_handler(worker: SolidWorksStaWorker, token: str, shutdown_cb: Any = None):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, fmt: str, *args: Any) -> None:
             sys.stderr.write(f"[sw-worker] {self.address_string()} - {fmt % args}\n")
 
-        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        def _send_json(self, status: int, payload: dict[str, Any], close_conn: bool = False) -> None:
             raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
+            if close_conn:
+                self.send_header("Connection", "close")
+                self.close_connection = True
             self.end_headers()
             self.wfile.write(raw)
 
         def do_GET(self) -> None:
             if self.path == "/health":
-                self._send_json(
-                    200,
-                    {"ok": True, "service": "solidworks-com-worker", "host": socket.gethostname()},
-                )
+                payload = {
+                    "ok": True,
+                    "service": "solidworks-com-worker",
+                    "host": socket.gethostname(),
+                }
+                payload.update(worker.health_state())
+                self._send_json(200, payload)
                 return
             self._send_json(404, {"ok": False, "error": "Not found"})
 
         def do_POST(self) -> None:
+            if self.path == "/shutdown":
+                if token and not hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {token}"):
+                    self._send_json(401, {"ok": False, "error": "Unauthorized"}, close_conn=True)
+                    return
+                self._send_json(200, {"ok": True, "message": "Shutting down SolidWorks worker."}, close_conn=True)
+                if shutdown_cb is not None:
+                    threading.Thread(target=shutdown_cb, daemon=True).start()
+                return
+
             if self.path != "/rpc":
-                self._send_json(404, {"ok": False, "error": "Not found"})
+                self._send_json(404, {"ok": False, "error": "Not found"}, close_conn=True)
                 return
 
             if token:
                 auth = self.headers.get("Authorization", "")
                 expected = f"Bearer {token}"
                 if not hmac.compare_digest(auth, expected):
-                    self._send_json(401, {"ok": False, "error": "Unauthorized"})
+                    self._send_json(401, {"ok": False, "error": "Unauthorized"}, close_conn=True)
                     return
 
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
-                self._send_json(400, {"ok": False, "error": "Invalid Content-Length"})
+                self._send_json(400, {"ok": False, "error": "Invalid Content-Length"}, close_conn=True)
                 return
 
             raw = self.rfile.read(length)
             try:
                 req = json.loads(raw.decode("utf-8"))
             except json.JSONDecodeError as exc:
-                self._send_json(400, {"ok": False, "error": f"Invalid JSON: {exc}"})
+                self._send_json(400, {"ok": False, "error": f"Invalid JSON: {exc}"}, close_conn=True)
                 return
 
             action = str(req.get("action") or "")
             params = req.get("params") or {}
             timeout_s = max(1.0, min(float(req.get("timeout_s") or 60.0), 300.0))
             if not action:
-                self._send_json(400, {"ok": False, "error": "Missing action"})
+                self._send_json(400, {"ok": False, "error": "Missing action"}, close_conn=True)
                 return
 
             res = worker.execute(action, params, timeout_s)
-            self._send_json(200, res)
+            status_code = int(res.get("http_status") or 200) if not res.get("ok") else 200
+            self._send_json(status_code, res, close_conn=(status_code >= 500))
 
     return Handler
 
@@ -1051,8 +1503,15 @@ def main() -> None:
     args = parser.parse_args()
 
     worker = SolidWorksStaWorker()
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(worker, args.token))
-    print(f"[sw-worker] listening on http://{args.host}:{args.port} (auth={'on' if args.token else 'off'})", flush=True)
+    server_holder: list[ThreadingHTTPServer] = []
+
+    def _shutdown_server() -> None:
+        if server_holder:
+            server_holder[0].shutdown()
+
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(worker, args.token, _shutdown_server))
+    server_holder.append(server)
+    print(f"[sw-worker] listening on http://{args.host}:{args.port} (auth={'on' if args.token else 'off'}, stage={STAGE_DIR})", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -37,17 +37,20 @@ def _start_mock_worker() -> tuple[ThreadingHTTPServer, list[dict[str, Any]]]:
         def log_message(self, fmt: str, *args: Any) -> None:
             return
 
-        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        def _send_json(self, status: int, payload: dict[str, Any], close_conn: bool = False) -> None:
             raw = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
+            if close_conn:
+                self.send_header("Connection", "close")
+                self.close_connection = True
             self.end_headers()
             self.wfile.write(raw)
 
         def do_POST(self) -> None:
             if self.headers.get("Authorization") != f"Bearer {TOKEN}":
-                self._send_json(401, {"ok": False, "error": "Unauthorized"})
+                self._send_json(401, {"ok": False, "error": "Unauthorized"}, close_conn=True)
                 return
             length = int(self.headers.get("Content-Length", "0"))
             req = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -93,11 +96,61 @@ def _start_mock_worker() -> tuple[ThreadingHTTPServer, list[dict[str, Any]]]:
                     {
                         "ok": True,
                         "result": {
+                            "status": "OK",
+                            "error_code": 0,
+                            "error_message": "",
                             "feature_name": "Fillet1",
                             "rebuilt": True,
                             "error_count": 0,
                             "radius_mm": params["radius_mm"],
                             "overflow_type": params.get("overflow_type", "default"),
+                            "delta": {"dVol": -125.0, "dArea": -12.0, "dFaces": 1, "dEdges": 2, "dBodies": 0},
+                            "rolled_back": bool(params.get("dry_run", False)),
+                        },
+                    },
+                )
+            elif action == "bisect_fillet_radius":
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "result": {
+                            "bracketed": True,
+                            "r_max_ok_mm": 12.34,
+                            "r_min_fail_mm": 12.38,
+                            "gap_mm": 0.04,
+                            "selected_edge_indices": [1],
+                            "probe_count": 8,
+                            "probes": [],
+                        },
+                    },
+                )
+            elif action == "create_chamfer":
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "result": {
+                            "status": "OK",
+                            "error_code": 0,
+                            "error_message": "",
+                            "feature_name": "Chamfer1",
+                            "mode": params.get("mode", "symmetric"),
+                            "distance1_mm": params["distance1_mm"],
+                            "delta": {"dVol": -32.0, "dArea": -4.0, "dFaces": 1, "dEdges": 2, "dBodies": 0},
+                            "rolled_back": bool(params.get("dry_run", False)),
+                        },
+                    },
+                )
+            elif action == "get_tess_triangles":
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "result": {
+                            "triangle_count": 1,
+                            "truncated": False,
+                            "triangles": [[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]]],
                         },
                     },
                 )
@@ -231,7 +284,8 @@ def main() -> None:
                     "version", "list_documents", "open_file", "close_document",
                     "export_file", "screenshot", "list_features", "list_dimensions",
                     "set_dimension", "configurations", "rebuild", "inspect_body",
-                    "create_fillet", "modify_fillet", "run_python",
+                    "create_fillet", "modify_fillet", "bisect_fillet_radius",
+                    "create_chamfer", "get_tess_triangles", "run_python",
                 }
                 assert tool_names == expected_tools, f"Mismatch tools: {tool_names ^ expected_tools}"
 
@@ -256,9 +310,24 @@ def main() -> None:
 
                 is_err, fillet = client.call_tool(
                     "create_fillet",
-                    {"radius_mm": 28.0, "edge_points": [[0.0, 15.0, 0.0]], "overflow_type": "keep_edge"},
+                    {"radius_mm": 28.0, "edge_points": [[0.0, 15.0, 0.0]], "overflow_type": "keep_edge", "dry_run": True},
                 )
-                assert not is_err and fillet["feature_name"] == "Fillet1" and fillet["overflow_type"] == "keep_edge"
+                assert not is_err and fillet["feature_name"] == "Fillet1" and fillet["status"] == "OK" and fillet["rolled_back"] is True
+
+                is_err, bis = client.call_tool(
+                    "bisect_fillet_radius",
+                    {"r_min_mm": 2.0, "r_max_mm": 20.0, "edge_points": [[0.0, 15.0, 0.0]]},
+                )
+                assert not is_err and bis["bracketed"] is True and bis["r_max_ok_mm"] == 12.34
+
+                is_err, ch = client.call_tool(
+                    "create_chamfer",
+                    {"distance1_mm": 4.0, "mode": "symmetric", "edge_indices": [1]},
+                )
+                assert not is_err and ch["status"] == "OK" and ch["feature_name"] == "Chamfer1"
+
+                is_err, tess = client.call_tool("get_tess_triangles")
+                assert not is_err and tess["triangle_count"] == 1
 
                 is_err, dims = client.call_tool("list_dimensions")
                 assert not is_err and dims["count"] == 2
@@ -290,13 +359,20 @@ def main() -> None:
             finally:
                 client_bad_tok.close()
 
-            # 3. Placeholder URL -> clean MCP isError=True
+            # 3. Placeholder URL & placeholder token -> clean MCP isError=True
             client_placeholder = McpClient(dict(base_env, SW_MCP_URL="http://<WIN_TAILSCALE_IP>:7879", SW_MCP_TOKEN=TOKEN))
             try:
                 is_err, payload = client_placeholder.call_tool("version")
                 assert is_err and "not configured" in payload["error"]
             finally:
                 client_placeholder.close()
+
+            client_ph_tok = McpClient(dict(base_env, SW_MCP_URL=f"http://127.0.0.1:{port}", SW_MCP_TOKEN="REPLACE_WITH_SHARED_TOKEN"))
+            try:
+                is_err, payload = client_ph_tok.call_tool("version")
+                assert is_err and "placeholder" in payload["error"]
+            finally:
+                client_ph_tok.close()
 
             # 4. Unreachable port -> clean MCP isError=True
             client_unreach = McpClient(dict(base_env, SW_MCP_URL="http://127.0.0.1:1", SW_MCP_TOKEN=TOKEN, SW_MCP_TIMEOUT_S="2"))

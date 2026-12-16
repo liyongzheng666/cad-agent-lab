@@ -4,8 +4,8 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $WorkerScript = Join-Path $ScriptDir "sw_http_worker.py"
 $TokenFile = Join-Path $ScriptDir "worker_token.txt"
 
-if (-not $env:SW_WORKER_HOST) { $env:SW_WORKER_HOST = "0.0.0.0" }
 if (-not $env:SW_WORKER_PORT) { $env:SW_WORKER_PORT = "7879" }
+if (-not $env:SW_STAGE_DIR)   { $env:SW_STAGE_DIR   = Join-Path $env:TEMP "cad_mcp_stage\sw" }
 
 # Load token from environment or local gitignored worker_token.txt
 if (-not $env:SW_WORKER_TOKEN) {
@@ -33,20 +33,31 @@ if (-not $env:SW_WORKER_TOKEN) {
     Write-Host "       token = $GeneratedToken" -ForegroundColor Cyan
 }
 
+# Bind strictly to Tailscale IPv4 when available (avoids LAN exposure); override via SW_WORKER_HOST
+$TsIp = $null
+$TailscaleCmd = Get-Command tailscale -ErrorAction SilentlyContinue
+if ($TailscaleCmd) {
+    $TsIp = (& tailscale ip -4 2>$null | Select-Object -First 1)
+    if ($TsIp) { $TsIp = $TsIp.Trim() }
+}
+if (-not $env:SW_WORKER_HOST) {
+    if ($TsIp) { $env:SW_WORKER_HOST = $TsIp } else { $env:SW_WORKER_HOST = "127.0.0.1" }
+}
+
 & python -c "import win32com.client, pythoncom" 2>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Error "pywin32 is not installed. Run: pip install -r `"$ScriptDir\requirements.txt`""
     exit 1
 }
 
-$TailscaleCmd = Get-Command tailscale -ErrorAction SilentlyContinue
-if ($TailscaleCmd) {
-    $TsIp = (& tailscale ip -4 2>$null | Select-Object -First 1)
-    if ($TsIp) {
-        Write-Host "[Tailscale IPv4] $TsIp"
-        Write-Host "[Mac config.json base_url] http://$($TsIp):$($env:SW_WORKER_PORT)"
-    }
+New-Item -ItemType Directory -Force -Path $env:SW_STAGE_DIR | Out-Null
+
+if ($TsIp) {
+    Write-Host "[Tailscale IPv4] $TsIp"
+    Write-Host "[Mac config.json base_url] http://$($TsIp):$($env:SW_WORKER_PORT)"
 }
 
+Write-Host "[Stage Dir] $($env:SW_STAGE_DIR)"
 Write-Host "[Starting SolidWorks COM STA Worker] $($env:SW_WORKER_HOST):$($env:SW_WORKER_PORT)"
+Write-Host "[Tip] Press Ctrl+C (or POST /shutdown with Bearer token) to exit cleanly."
 & python "$WorkerScript" --host "$env:SW_WORKER_HOST" --port "$env:SW_WORKER_PORT" --token "$env:SW_WORKER_TOKEN"

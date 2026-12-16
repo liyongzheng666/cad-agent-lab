@@ -4,9 +4,9 @@
 
 本项目通过三层机制保护跨机 CAD 远程调用链路（SolidWorks `:7879` 与 Siemens NX `:7880`）：
 
-1. **网络层加密与隔离**：所有通信走 Tailscale WireGuard 点对点加密隧道，不暴露公网端口；`nx_mcp` 启动脚本默认仅监听本机 Tailscale IPv4（未检测到 Tailscale 时回退至 `127.0.0.1`），进一步避免局域网暴露。
+1. **网络层加密与隔离**：所有通信走 Tailscale WireGuard 点对点加密隧道，不暴露公网端口；`solidworks_mcp` 与 `nx_mcp` 的 Windows 启动脚本均默认仅监听本机 Tailscale IPv4（未检测到 Tailscale 时回退至 `127.0.0.1`），进一步避免局域网暴露。
 2. **主机防火墙最小授权**：Windows 防火墙入站规则仅放行 Tailscale CGNAT 网段 `100.64.0.0/10` 访问 `TCP 7879`（SolidWorks）与 `TCP 7880`（Siemens NX），拒绝公网与同局域网其他主机访问。
-3. **应用层鉴权**：`/rpc`（及 NX Worker 的 `/shutdown`）接口强制校验 `Authorization: Bearer <token>`，使用 `hmac.compare_digest` 恒定时间比对防时序攻击。
+3. **应用层鉴权**：两个 Worker 的 `/rpc` 与 `/shutdown` 接口均强制校验 `Authorization: Bearer <token>`，使用 `hmac.compare_digest` 恒定时间比对防时序攻击。
 
 ## High-Risk Capability Notice（`run_python` 风险提示）
 

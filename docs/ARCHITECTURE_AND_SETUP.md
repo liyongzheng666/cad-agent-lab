@@ -10,7 +10,7 @@
 flowchart LR
     subgraph Mac["macOS 客户端（任意网络）"]
         AI["AI 客户端（Antigravity / Claude Code / Codex / VS Code）"]
-        SW_Bridge["solidworks_mcp/server.py（纯标准库 stdio MCP）"]
+        SW_Bridge["solidworks_mcp/server.py（纯标准库 stdio + HTTP/1.1 Keep-Alive）"]
         NX_Bridge["nx_mcp/server.py（纯标准库 stdio + HTTP/1.1 Keep-Alive）"]
         Cfg["config.json（热读取）"]
         Sips["/usr/bin/sips（BMP -> PNG）"]
@@ -21,7 +21,7 @@ flowchart LR
         Cfg -.-> SW_Bridge
         Cfg -.-> NX_Bridge
         SW_Bridge <--> Sips
-        SW_Bridge <-->|"HTTP POST /rpc（:7879, 绕代理）"| TS_Mac
+        SW_Bridge <-->|"HTTP/1.1 Keep-Alive /rpc（:7879, 绕代理）"| TS_Mac
         NX_Bridge <-->|"HTTP/1.1 Keep-Alive /rpc（:7880, 绕代理）"| TS_Mac
     end
 
@@ -45,11 +45,11 @@ flowchart LR
 
 1. **Mac 侧零第三方依赖**：`solidworks_mcp/server.py` 与 `nx_mcp/server.py` 全部使用 Python 3 标准库实现 MCP stdio 服务端，无需在每台 Mac 折腾 Python 虚拟环境。
 2. **热读取配置 + 环境变量覆写**：每次 MCP 工具调用实时读取同目录 `config.json`（优先读取环境变量 `SW_MCP_URL` / `SW_MCP_TOKEN` / `SW_MCP_TIMEOUT_S` 或 `NX_MCP_URL` / `NX_MCP_TOKEN` / `NX_MCP_TIMEOUT_S`），更换 IP、Token 或超时无需重启 AI 客户端。
-3. **显式绕过本机 HTTP 代理 + NX 长连接复用**：`solidworks_mcp` 使用 `urllib.request.build_opener(urllib.request.ProxyHandler({}))`，`nx_mcp` 使用基于 `http.client` 的直连 HTTP/1.1 Keep-Alive 客户端（含断线自动重试），彻底防止 Clash / Surge 等系统 HTTP 代理把 Tailscale `100.x.y.z` 内网流量劫持到代理端口。
-4. **Windows 主线程严格串行队列**：
-   - **SolidWorks（`:7879`）**：所有 COM 调用投递到单个初始化了 `pythoncom.CoInitialize()` 的 STA 线程串行执行，自动动态加载 `swconst.tlb`；
-   - **Siemens NX（`:7880`）**：推荐**路线 B2 无头常驻模式**（`run_journal.exe nx_http_worker.py` 单次签出许可，复用 NX 内置 Python 零额外依赖），所有 `NXOpen` / `UFSession` 调用投递到 NX 主线程串行队列，超过 `MAX_QUEUE_DEPTH=4` 时返回 HTTP `503` 与当前阻塞动作耗时；亦支持**路线 B1 GUI 模式**（NX 内 `Alt+F8` 启动 `start_gui_bridge.py` 解锁原生 `screenshot`）。
-5. **跨机文件透明 Base64 传输与暂存自动清理**：无需配置 SMB 共享目录；`open_file(local_path=...)` 自动上传至 Windows 隔离暂存目录（`%TEMP%\sw_mcp_stage\` / `%TEMP%\cad_mcp_stage\nx\`），NX Worker 会在开关文档时自动按文件数与过期时间清理旧暂存文件（保护当前已打开部件与 60s 内新文件）。
+3. **显式绕过本机 HTTP 代理 + 双端 HTTP/1.1 Keep-Alive**：`solidworks_mcp` 与 `nx_mcp` 均使用基于 `http.client` 的直连 HTTP/1.1 Keep-Alive 客户端（含断线自动重试），彻底防止 Clash / Surge 等系统 HTTP 代理把 Tailscale `100.x.y.z` 内网流量劫持到代理端口。
+4. **Windows 主线程严格串行队列与过载保护**：
+   - **SolidWorks（`:7879`）**：所有 COM 调用投递到单个初始化了 `pythoncom.CoInitialize()` 的 STA 线程串行执行，自动动态加载 `swconst.tlb`；超过 `MAX_QUEUE_DEPTH=4` 时返回 HTTP `503` 与当前阻塞动作耗时；
+   - **Siemens NX（`:7880`）**：推荐**路线 B2 无头常驻模式**（`run_journal.exe nx_http_worker.py` 单次签出许可，复用 NX 内置 Python 零额外依赖），所有 `NXOpen` / `UFSession` 调用投递到 NX 主线程串行队列，同样具备 `MAX_QUEUE_DEPTH=4` 队列 `503` 保护；亦支持**路线 B1 GUI 模式**（NX 内 `Alt+F8` 启动 `start_gui_bridge.py` 解锁原生 `screenshot`）。
+5. **跨机文件透明 Base64 传输与暂存自动清理**：无需配置 SMB 共享目录；`open_file(local_path=...)` 自动上传至 Windows 隔离暂存目录（`%TEMP%\cad_mcp_stage\sw\` 与 `%TEMP%\cad_mcp_stage\nx\`），两个 Worker 均会在开关文档时自动按文件数与过期时间清理旧暂存文件（保护当前已打开部件与 60s 内新文件）。
 
 ---
 
@@ -156,8 +156,9 @@ macOS 上运行 Clash Verge / Mihomo / Surge 等代理软件时，系统代理�
 ### 5.1 底层 HTTP 接口（供批量 Benchmark 脚本直连）
 
 - **SolidWorks（`:7879`）**：
-  - `GET http://<WIN_TS_IP>:7879/health`：免鉴权健康探活，返回 `{"ok": true, "service": "solidworks-com-worker", "host": "..."}`。
-  - `POST http://<WIN_TS_IP>:7879/rpc`：Bearer 鉴权 JSON-RPC，Body：`{"action": "<tool_name>", "params": { ... }, "timeout_s": 60}`。
+  - `GET http://<WIN_TS_IP>:7879/health`：免鉴权健康探活，返回 `service`、`host`、`busy`、`busy_action`、`busy_seconds`、`pending_count`。
+  - `POST http://<WIN_TS_IP>:7879/rpc`：Bearer 鉴权 JSON-RPC（支持 HTTP/1.1 Keep-Alive），Body：`{"action": "<tool_name>", "params": { ... }, "timeout_s": 60}`，队列满载时返回 HTTP `503`。
+  - `POST http://<WIN_TS_IP>:7879/shutdown`：Bearer 鉴权优雅退出 Worker。
 - **Siemens NX（`:7880`）**：
   - `GET http://<WIN_TS_IP>:7880/health`：免鉴权健康探活，返回 `service`、`mode`（`headless`/`gui`）、`busy`、`busy_action`、`busy_seconds`、`pending_count`。
   - `POST http://<WIN_TS_IP>:7880/rpc`：Bearer 鉴权 JSON-RPC（支持 HTTP/1.1 Keep-Alive），队列满载时返回 HTTP `503`。
@@ -169,7 +170,7 @@ macOS 上运行 Clash Verge / Mihomo / Surge 等代理软件时，系统代理�
 1. **无参方法一律走 `helpers["get0"]`**：`pywin32` 晚绑定（`CDispatch`）会把部分无参方法直接求值为标量，调用 `obj.GetTitle()` 可能报 `'str'/'bool'/'float' object is not callable`；必须写成 `helpers["get0"](obj, "GetTitle")`。
 2. **`ByRef` 输出参数走 `helpers["byref_i4"]`**：如 `OpenDoc6` / `SaveAs3` 的 `Errors`/`Warnings` 参数必须传 `err = helpers["byref_i4"](0)` 并用 `helpers["byref_val"](err)` 读取，否则报 `(-2147352571, '类型不匹配。')`。
 3. **兼容非英文版 SolidWorks 基准面名**：中文版 SolidWorks 默认基准面为 `前视基准面` / `上视基准面` / `右视基准面`；选基准面时建议优先按 `RefPlane` 顺序（1=前视、2=上视、3=右视）兜底，勿硬编码 `Front Plane`。
-4. **原生 COM 单位为米和弧度**：虽然 15 个内置 MCP 工具已统一换算为 `mm`/`deg`，但在 `run_python` 内直接操作 `sw`/`doc` 对象时需使用 `helpers["mm_to_m"]`（`1e-3`）与 `helpers["m_to_mm"]`（`1000.0`）。
+4. **原生 COM 单位为米和弧度**：虽然 18 个内置 MCP 工具已统一换算为 `mm`/`deg`，但在 `run_python` 内直接操作 `sw`/`doc` 对象时需使用 `helpers["mm_to_m"]`（`1e-3`）与 `helpers["m_to_mm"]`（`1000.0`）。
 
 #### Siemens NX (`nx.run_python`) 3 条铁律
 1. **每次编辑特征/表达式后必须显式 `DoUpdate`**：修改特征或表达式后务必调用 `mark = session.SetUndoMark(...)` + `session.UpdateManager.DoUpdate(mark)`，再核对体积、面积与面/边数变化，避免读到未刷新的几何状态。

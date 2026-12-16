@@ -563,7 +563,7 @@ def main() -> None:
                     "result": {
                         "protocolVersion": PROTOCOL_VERSION,
                         "capabilities": {"tools": {"listChanged": False}},
-                        "serverInfo": {"name": "nx-2606-remote-mcp", "version": "0.1.0"},
+                        "serverInfo": {"name": "nx-2606-remote-mcp", "version": "0.2.0"},
                         "instructions": (
                             "Remote Siemens NX 2606 (Parasolid V39) persistent headless/GUI MCP bridge over Tailscale HTTP. "
                             "All linear coordinates/dimensions use mm; modeling tools return standardized 5-state diagnostics."

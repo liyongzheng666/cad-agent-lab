@@ -3,7 +3,7 @@
 > **一套经过真实几何内核攻关实战验证的跨平台 AI 工程研发工作模式**：  
 > **Mac AI 编排大脑** + **Tailscale 加密内网** + **Windows SolidWorks COM / Siemens NX 无头双真值节点** + **Obsidian 活文档与白板知识库** + **Agent Skill 规则固化**。
 
-[English Documentation (README_EN.md)](./README_EN.md) · [5 阶段工作模式 SOP](./docs/WORKFLOW_MODE.md) · [Obsidian 输出规范](./docs/OBSIDIAN_OUTPUT_SPEC.md) · [Tailscale 架构与避坑](./docs/ARCHITECTURE_AND_SETUP.md) · [多客户端 MCP 配置](./docs/MULTI_CLIENT_MCP.md) · [安全策略](./SECURITY.md)
+[English Documentation (README_EN.md)](./README_EN.md) · [更新说明 (CHANGELOG.md)](./CHANGELOG.md) · [5 阶段工作模式 SOP](./docs/WORKFLOW_MODE.md) · [Obsidian 输出规范](./docs/OBSIDIAN_OUTPUT_SPEC.md) · [Tailscale 架构与避坑](./docs/ARCHITECTURE_AND_SETUP.md) · [多客户端 MCP 配置](./docs/MULTI_CLIENT_MCP.md) · [安全策略](./SECURITY.md)
 
 ---
 
@@ -17,7 +17,7 @@
 
 本项目将整套实战流程抽象并固化为一个**可一键复用的开源工程套件**：
 
-- **SolidWorks 跨机桥接层（`solidworks_mcp/`，`:7879`）**：Mac 侧零第三方依赖（纯 Python 3 标准库 + `sips`），经 Tailscale 直连 Windows 单线程 COM STA Worker，暴露 15 个标准化 MCP 工具（支持文件自动 Base64 双向收发、自动绕过本机代理、动态加载 `swconst.tlb`）。
+- **SolidWorks 跨机桥接层（`solidworks_mcp/`，`:7879`）**：Mac 侧零第三方依赖（纯 Python 3 标准库 + HTTP/1.1 Keep-Alive + `sips` 兜底），经 Tailscale 直连 Windows 单线程 COM STA Worker，暴露 **18 个标准化 MCP 工具**（含 5 态诊断、`bisect_fillet_radius` 单 RPC 二分、`create_chamfer`、`get_tess_triangles` 无视锁屏轻量网格、队列过载 `503` 保护、`/shutdown` 优雅退出、文件自动 Base64 双向收发与动态加载 `swconst.tlb`）。
 - **Siemens NX 跨机桥接层（`nx_mcp/`，`:7880`）**：采用**路线 B2 无头常驻 Worker**（`run_journal.exe` 单次签出许可、复用 NX 内置 Python 零额外依赖）+ **可选路线 B1 GUI 桥接** + **HTTP/1.1 Keep-Alive**，暴露 **16 个标准化 MCP 工具**，内置 5 态诊断契约（`OK`/`WARN_OK`/`REFUSED`/`SILENT_NOOP`）、`UndoMark` 单 RPC 内存二分半径探测、`FaceBlend(no_trim)` 未裁剪片体尸检、`create_chamfer`、`modify_feature`、无头三角网格直出，以及 SW + NX 双引擎保活看门狗。
 - **明确工作模式（`docs/WORKFLOW_MODE.md`）**：把研发过程固化为 **5 阶段闭环（Frame → Oracle → Diff & Render → Iterate → Distill）**，每一步都有明确的输入、产出和门禁标准。
 - **Obsidian 活文档体系（`obsidian-vault-starter/` + `docs/OBSIDIAN_OUTPUT_SPEC.md`）**：项目各自独立 Git 管理 `docs/`，通过**符号链接（Symlink）**零拷贝聚合进极简 Obsidian 主库（`Baseline` 主题 + `Dataview` 自动索引），每次迭代统一输出 **Design Spec + Benchmark 报告 + 视觉总览 + JSON Canvas 全景白板** 四件套。
@@ -83,6 +83,7 @@ flowchart LR
 .
 ├── README.md                                  # 中文主入口
 ├── README_EN.md                               # 英文主入口
+├── CHANGELOG.md                               # 版本更新说明（v0.2.0 / v0.1.0）
 ├── LICENSE                                    # MIT 协议
 ├── SECURITY.md                                # 安全模型、run_python 风险与 Token 轮换
 ├── docs/
@@ -90,12 +91,12 @@ flowchart LR
 │   ├── OBSIDIAN_OUTPUT_SPEC.md                # ⭐ Obsidian 软链聚合与四件套输出规范
 │   ├── ARCHITECTURE_AND_SETUP.md              # Tailscale 双引擎跨机互联、代理/TUN 避坑与排障
 │   └── MULTI_CLIENT_MCP.md                    # 7 大主流 AI 客户端 MCP 配置模板（SW + NX）
-├── solidworks_mcp/                            # 脱敏版 SolidWorks 远程 MCP（Mac + Windows，15 工具）
-│   ├── server.py                              # Mac 侧纯标准库 MCP 桥接
+├── solidworks_mcp/                            # 脱敏版 SolidWorks 远程 MCP（Mac + Windows，18 工具）
+│   ├── server.py                              # Mac 侧纯标准库 Keep-Alive MCP 桥接
 │   ├── run.sh                                 # 自适应 Python 路径的启动脚本
 │   ├── config.example.json                    # 配置模板
-│   ├── test_mcp.py                            # 离线 Mock 协议自检
-│   └── windows_agent/                         # Windows 侧 HTTP + COM STA Worker
+│   ├── test_mcp.py                            # 离线 Mock 18 工具协议自检
+│   └── windows_agent/                         # Windows 侧 HTTP/1.1 + COM STA Worker
 ├── nx_mcp/                                    # 脱敏版 Siemens NX 远程 MCP（Mac + Windows，16 工具）
 │   ├── server.py                              # Mac 侧纯标准库 Keep-Alive MCP 桥接
 │   ├── run.sh                                 # 自适应 Python 路径的启动脚本
@@ -110,8 +111,9 @@ flowchart LR
 ├── agent-kit/                                 # ⭐ AI 行为固化包（Rules + Skill）
 │   ├── AGENTS.template.md                     # 放入项目根目录的 AGENTS.md 契约模板
 │   └── skills/cad-obsidian-workflow/SKILL.md  # 标准 Agent Skill（可装入各 AI IDE）
-└── scripts/                                   # 一键初始化与脚手架脚本
+└── scripts/                                   # 一键初始化、三核验证与脚手架脚本
     ├── init-mac-client.sh                     # Mac 端一键配置、自检与客户端配置生成（支持 SW/NX/all）
+    ├── tri-kernel-verify.py                   # SolidWorks + Siemens NX + 本地 OCCT 三核并发验证
     ├── link-project-to-vault.sh               # 一键软链项目 docs/ 到 Obsidian Vault
     └── scaffold-obsidian-report.py            # 一键生成新专题的文档 + Canvas 白板骨架
 ```

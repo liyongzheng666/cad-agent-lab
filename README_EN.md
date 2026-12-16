@@ -3,7 +3,7 @@
 > **A battle-tested, open-source cross-OS AI engineering workflow**:  
 > **macOS AI Orchestrator** + **Tailscale Mesh** + **Windows SolidWorks COM & Siemens NX Headless Oracles** + **Obsidian Living Knowledge Vault** + **Codified Agent Skill/Rules**.
 
-[中文文档 (README.md)](./README.md) · [Workflow Mode SOP (CN)](./docs/WORKFLOW_MODE.md) · [Obsidian Output Spec (CN)](./docs/OBSIDIAN_OUTPUT_SPEC.md) · [Architecture & Setup (CN)](./docs/ARCHITECTURE_AND_SETUP.md) · [Multi-Client MCP Config](./docs/MULTI_CLIENT_MCP.md) · [Security Policy](./SECURITY.md)
+[中文文档 (README.md)](./README.md) · [Changelog](./CHANGELOG.md) · [Workflow Mode SOP (CN)](./docs/WORKFLOW_MODE.md) · [Obsidian Output Spec (CN)](./docs/OBSIDIAN_OUTPUT_SPEC.md) · [Architecture & Setup (CN)](./docs/ARCHITECTURE_AND_SETUP.md) · [Multi-Client MCP Config](./docs/MULTI_CLIENT_MCP.md) · [Security Policy](./SECURITY.md)
 
 ---
 
@@ -17,7 +17,7 @@ CAD geometry kernel researchers and mechanical automation engineers frequently h
 
 **CAD-Agent-Lab** packages the full stack into a zero-bloat, copy-and-run open-source starter kit:
 
-- **`solidworks_mcp/` (`:7879`)**: Zero-dependency macOS stdio MCP bridge (Python stdlib + macOS `sips` BMP→PNG conversion, automatic local proxy bypass) connecting over Tailscale to a single-threaded Windows COM STA Worker (`sw_http_worker.py`, dynamic `swconst.tlb` enum loading, 15 MCP tools, Base64 file upload/download).
+- **`solidworks_mcp/` (`:7879`)**: Zero-dependency macOS stdio MCP bridge (Python stdlib + HTTP/1.1 Keep-Alive + macOS `sips` fallback, automatic local proxy bypass) connecting over Tailscale to a single-threaded Windows COM STA Worker (`sw_http_worker.py`, dynamic `swconst.tlb` enum loading, **18 MCP tools** with unified 5-state diagnostics, single-RPC `bisect_fillet_radius`, `create_chamfer`, lock-screen-safe `get_tess_triangles`, `503` queue guard, `/shutdown`, and Base64 file upload/download).
 - **`nx_mcp/` (`:7880`)**: Persistent headless Route B2 Siemens NX daemon (`run_journal.exe`, single license checkout, uses NX's bundled Python with zero extra pip installs) + optional Route B1 GUI mode (`start_gui_bridge.py` via `Alt+F8`) + HTTP/1.1 Keep-Alive stdio bridge, exposing **16 MCP tools** with standardized 5-state diagnostics (`OK`/`WARN_OK`/`REFUSED`/`SILENT_NOOP`), single-RPC in-memory `UndoMark` radius bisection (`bisect_edge_blend_radius`), untrimmed `FaceBlend(no_trim)` sheet-body failure autopsy, `create_chamfer`, `modify_feature`, headless `UFSession.Facet` triangulation, and a dual-worker Tailscale watchdog (`cad_mcp_watchdog.ps1`).
 - **5-Phase Closed-Loop Working Mode (`F-O-D-I-K`)**:
   1. **Frame** — Define orthogonal hypotheses, positive test matrix, and explicit guardrail rejection cases.
@@ -37,7 +37,7 @@ flowchart LR
     subgraph Mac["macOS Orchestrator (Any Network)"]
         AI["AI Client (Antigravity / Claude Code / Codex / Cursor / VS Code)"]
         Skill["agent-kit (AGENTS.md + SKILL.md)"]
-        SW_MCP["solidworks_mcp/server.py (stdlib stdio, ProxyHandler({}), sips)"]
+        SW_MCP["solidworks_mcp/server.py (stdlib stdio, HTTP/1.1 Keep-Alive, sips)"]
         NX_MCP["nx_mcp/server.py (stdlib stdio, HTTP/1.1 Keep-Alive)"]
         Docs["Project Repo docs/ (Specs, Reports, Assets, .canvas)"]
         Obsidian["Obsidian Vault (Symlinked Projects/ + Dataview Index)"]

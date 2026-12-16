@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import os
 import subprocess
 import sys
 import tempfile
-import urllib.error
-import urllib.request
+import urllib.parse
 from typing import Any
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -185,8 +185,68 @@ TOOLS: list[dict[str, Any]] = [
                 "tangent_propagation": {"type": "boolean", "description": "Propagate to tangent edges (default false)."},
                 "keep_features": {"type": "boolean", "description": "Keep features option (default true)."},
                 "name": {"type": "string", "description": "Optional name to assign to the new fillet feature."},
+                "dry_run": {"type": "boolean", "description": "Create fillet, capture 5-state diagnostics & delta, then delete feature (default false)."},
+                "rollback_on_fail": {"type": "boolean", "description": "Delete failed feature on REFUSED status (default true)."},
             },
             required=["radius_mm"],
+        ),
+    },
+    {
+        "name": "bisect_fillet_radius",
+        "description": "Single-RPC binary search for the critical failure radius R_max on target edges in SolidWorks, cleanly rolling back each probe.",
+        "inputSchema": _schema(
+            {
+                "r_min_mm": {"type": "number", "description": "Lower radius bound in mm (expected to succeed)."},
+                "r_max_mm": {"type": "number", "description": "Upper radius bound in mm (expected to fail)."},
+                "tol_mm": {"type": "number", "description": "Target bracket precision in mm (default 0.05)."},
+                "max_iters": {"type": "integer", "description": "Maximum bisection iterations (default 12, max 25)."},
+                "edge_points": {
+                    "type": "array",
+                    "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                },
+                "edge_indices": {"type": "array", "items": {"type": "integer"}},
+                "overflow_type": {"type": "string", "enum": ["default", "keep_edge", "keep_surface"]},
+                "tangent_propagation": {"type": "boolean"},
+                "keep_features": {"type": "boolean"},
+            },
+            required=["r_min_mm", "r_max_mm"],
+        ),
+    },
+    {
+        "name": "create_chamfer",
+        "description": "Create a chamfer feature (symmetric, two_offsets, or offset_and_angle) in SolidWorks returning standardized 5-state diagnostics and delta.",
+        "inputSchema": _schema(
+            {
+                "distance1_mm": {"type": "number", "description": "Primary chamfer width/distance in mm."},
+                "distance2_mm": {"type": "number", "description": "Second distance in mm (used when mode='two_offsets')."},
+                "angle_deg": {"type": "number", "description": "Chamfer angle in degrees (used when mode='offset_and_angle', default 45)."},
+                "mode": {
+                    "type": "string",
+                    "enum": ["symmetric", "two_offsets", "offset_and_angle"],
+                    "description": "Chamfer mode (default 'symmetric').",
+                },
+                "flip_direction": {"type": "boolean", "description": "Flip asymmetric chamfer direction (default false)."},
+                "keep_features": {"type": "boolean", "description": "Keep features option (default true)."},
+                "tangent_propagation": {"type": "boolean", "description": "Propagate to tangent edges (default false)."},
+                "edge_points": {
+                    "type": "array",
+                    "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                },
+                "edge_indices": {"type": "array", "items": {"type": "integer"}},
+                "dry_run": {"type": "boolean", "description": "Evaluate delta/status then delete chamfer (default false)."},
+                "rollback_on_fail": {"type": "boolean", "description": "Delete failed feature on REFUSED (default true)."},
+            },
+            required=["distance1_mm"],
+        ),
+    },
+    {
+        "name": "get_tess_triangles",
+        "description": "Extract lightweight tessellated triangles in mm directly from SolidWorks solid faces (immune to Windows lock-screen black screenshots).",
+        "inputSchema": _schema(
+            {
+                "max_triangles": {"type": "integer", "description": "Maximum triangles to return (default 50000)."},
+                "no_conversion": {"type": "boolean", "description": "Pass True to IFace2.GetTessTriangles (default true)."},
+            }
         ),
     },
     {
@@ -245,6 +305,68 @@ def _clamp_timeout(raw: Any, default_s: float) -> float:
     return max(1.0, min(val, MAX_TIMEOUT_S))
 
 
+class _KeepAliveClient:
+    """Single-connection HTTP/1.1 Keep-Alive client bypassing system proxies."""
+
+    def __init__(self) -> None:
+        self._key: tuple[str, str, int] | None = None
+        self._conn: http.client.HTTPConnection | None = None
+
+    def _close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            self._conn = None
+            self._key = None
+
+    def _get_conn(self, scheme: str, host: str, port: int, timeout_s: float) -> http.client.HTTPConnection:
+        key = (scheme, host, port)
+        if self._conn is not None and self._key == key:
+            if self._conn.sock is not None:
+                self._conn.sock.settimeout(timeout_s)
+            self._conn.timeout = timeout_s
+            return self._conn
+        self._close()
+        if scheme == "https":
+            self._conn = http.client.HTTPSConnection(host, port, timeout=timeout_s)
+        else:
+            self._conn = http.client.HTTPConnection(host, port, timeout=timeout_s)
+        self._key = key
+        return self._conn
+
+    def post_json(self, base_url: str, path: str, headers: dict[str, str], body: bytes, timeout_s: float) -> tuple[int, str]:
+        parsed = urllib.parse.urlparse(base_url)
+        scheme = parsed.scheme or "http"
+        host = parsed.hostname or ""
+        port = parsed.port or (443 if scheme == "https" else 80)
+        req_path = (parsed.path.rstrip("/") + path) if parsed.path else path
+
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            conn = self._get_conn(scheme, host, port, timeout_s)
+            try:
+                conn.request("POST", req_path, body=body, headers=headers)
+                resp = conn.getresponse()
+                raw = resp.read().decode("utf-8", errors="replace")
+                return resp.status, raw
+            except (http.client.RemoteDisconnected, http.client.CannotSendRequest, ConnectionResetError, BrokenPipeError) as exc:
+                self._close()
+                last_exc = exc
+                if attempt == 0:
+                    continue
+                raise
+            except Exception:
+                self._close()
+                raise
+        assert last_exc is not None
+        raise last_exc
+
+
+_HTTP_CLIENT = _KeepAliveClient()
+
+
 def _post_worker(base_url: str, token: str, action: str, params: dict[str, Any], timeout_s: float) -> dict[str, Any]:
     if not base_url or "<WIN_TAILSCALE_IP>" in base_url:
         return {
@@ -257,37 +379,43 @@ def _post_worker(base_url: str, token: str, action: str, params: dict[str, Any],
             "config_path": CONFIG_PATH,
         }
 
+    if token == "REPLACE_WITH_SHARED_TOKEN":
+        return {
+            "ok": False,
+            "error": (
+                f"SolidWorks worker token is still the placeholder in {CONFIG_PATH}. "
+                "Copy the token from Windows worker_token.txt or set SW_MCP_TOKEN."
+            ),
+            "config_path": CONFIG_PATH,
+        }
+
     url = f"{base_url}/rpc"
     body = json.dumps({"action": action, "params": params, "timeout_s": timeout_s}).encode("utf-8")
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "Connection": "keep-alive"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(req, timeout=timeout_s + 5.0) as resp:
-            raw = resp.read().decode("utf-8")
-            return json.loads(raw)
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        try:
-            parsed = json.loads(detail)
-            if isinstance(parsed, dict):
-                parsed.setdefault("http_status", exc.code)
-                parsed.setdefault("ok", False)
-                return parsed
-        except json.JSONDecodeError:
-            pass
-        return {"ok": False, "http_status": exc.code, "error": detail or str(exc), "url": url}
-    except urllib.error.URLError as exc:
-        return {
-            "ok": False,
-            "error": f"Failed to reach Windows SolidWorks worker at {url}: {exc.reason}",
-            "hint": "Ensure Tailscale is connected and start_worker.bat / sw_http_worker.py is running on Windows.",
-        }
+        status, raw = _HTTP_CLIENT.post_json(base_url, "/rpc", headers, body, timeout_s + 5.0)
+        if status >= 400:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    parsed.setdefault("http_status", status)
+                    parsed.setdefault("ok", False)
+                    return parsed
+            except json.JSONDecodeError:
+                pass
+            return {"ok": False, "http_status": status, "error": raw or f"HTTP {status}", "url": url}
+        return json.loads(raw)
     except TimeoutError:
         return {"ok": False, "error": f"Request to {url} timed out after {timeout_s}s"}
+    except OSError as exc:
+        return {
+            "ok": False,
+            "error": f"Failed to reach Windows SolidWorks worker at {url}: {exc}",
+            "hint": "Ensure Tailscale is connected and start_worker.bat / sw_http_worker.py is running on Windows.",
+        }
     except Exception as exc:  # pragma: no cover
         return {"ok": False, "error": f"Unexpected transport error: {exc}"}
 
@@ -423,7 +551,7 @@ def main() -> None:
                     "result": {
                         "protocolVersion": PROTOCOL_VERSION,
                         "capabilities": {"tools": {"listChanged": False}},
-                        "serverInfo": {"name": "solidworks-2026-remote-mcp", "version": "0.1.0"},
+                        "serverInfo": {"name": "solidworks-2026-remote-mcp", "version": "0.2.0"},
                         "instructions": (
                             "Remote SolidWorks 2026 (Parasolid) MCP bridge over Tailscale HTTP. "
                             "All linear coordinates/dimensions use mm; angular dimensions use degrees."
