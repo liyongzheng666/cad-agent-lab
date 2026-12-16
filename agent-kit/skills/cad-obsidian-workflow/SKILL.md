@@ -1,6 +1,6 @@
 ---
 name: cad-obsidian-workflow
-description: Execute the codified 5-phase closed-loop CAD engineering workflow (Frame -> SolidWorks Tailscale Oracle -> Diff & Render -> Iterate -> Obsidian Living Vault Distillation). Use when running cross-engine CAD verification with remote SolidWorks MCP over Tailscale, organizing benchmark experiments, or distilling engineering specs, visual progress reports, and JSON Canvas 1.0 architecture whiteboards into an Obsidian vault.
+description: Execute the codified 5-phase closed-loop CAD engineering workflow (Frame -> SolidWorks / Siemens NX Tailscale Oracle -> Diff & Render -> Iterate -> Obsidian Living Vault Distillation). Use when running cross-engine CAD verification with remote SolidWorks or Siemens NX MCP over Tailscale, organizing benchmark experiments, or distilling engineering specs, visual progress reports, and JSON Canvas 1.0 architecture whiteboards into an Obsidian vault.
 ---
 
 # CAD-Agent-Lab 5-Phase Workflow & Obsidian Distillation Skill
@@ -15,19 +15,24 @@ Follow this codified working mode whenever conducting cross-OS CAD verification 
    - **Guardrail (negative) cases**: degenerate, self-intersecting, or out-of-spec configurations that MUST be cleanly refused (never silently produce invalid topology).
 3. Define objective pass/fail metrics upfront (`ΔVol` in `mm³`, `ΔArea` in `mm²`, face/edge counts `F/E`, `BOPCheck`).
 
-## Phase 2 — Oracle (Remote SolidWorks over Tailscale)
+## Phase 2 — Oracle (Remote SolidWorks / Siemens NX over Tailscale)
 
-1. Probe connectivity first using `solidworks.version` and `solidworks.list_documents`.
-   - If terminal debugging is required on macOS, always pass `curl --noproxy '*' http://<WIN_TS_IP>:7879/health` because system HTTP proxies rarely bypass `100.64.0.0/10`.
-2. Respect the single-threaded STA COM worker:
-   - Execute each benchmark case atomically and always close temporary documents in `finally:` (`close_document(save=False)`).
+1. Probe connectivity first using `solidworks.version` / `nx.version` and `list_documents`.
+   - If terminal debugging is required on macOS, always pass `curl --noproxy '*' http://<WIN_TS_IP>:7879/health` (SolidWorks) or `:7880/health` (Siemens NX) because system HTTP proxies rarely bypass `100.64.0.0/10`.
+2. Respect the single-threaded main/STA workers:
+   - Execute each benchmark case atomically and always clean up in `finally:` (`solidworks.close_document(save=False)` or `nx.close_document(close_all=True)`).
+   - On Siemens NX, leverage `undo_mark`, `dry_run=true`, and single-RPC `bisect_edge_blend_radius` for fast in-memory sweeps, and use `create_face_blend(trim_option="no_trim")` + `export_file(include_sheets=true)` to separate surface-solver vs. trimming/capping failures.
    - For batches (>5 cases), append results per case to a `.jsonl` file and support `--resume`.
-   - When uploading local files via `open_file(local_path=...)`, use unique filenames to avoid colliding in `%TEMP%\sw_mcp_stage\` when multiple Macs share one Windows host.
-3. Follow the 4 mandatory rules inside `solidworks.run_python`:
-   - Call zero-arg COM methods/properties via `helpers["get0"](obj, "AttrName")` to avoid `pywin32` late-binding callable errors.
-   - Pass `ByRef` out-parameters using `helpers["byref_i4"](0)` and read via `helpers["byref_val"](ref)`.
-   - Never hardcode English plane names (`Front Plane`); fall back to 1-based `RefPlane` feature order (1=Front, 2=Top, 3=Right) for localized SolidWorks UIs.
-   - Convert units explicitly (`helpers["mm_to_m"]` / `helpers["m_to_mm"]`, radians vs degrees) when calling raw COM APIs.
+   - When uploading local files via `open_file(local_path=...)`, use unique filenames to avoid collisions when multiple Macs share one Windows host.
+3. Follow the engine-specific rules inside `run_python`:
+   - **SolidWorks (`solidworks.run_python`)**:
+     - Call zero-arg COM methods/properties via `helpers["get0"](obj, "AttrName")` to avoid `pywin32` late-binding callable errors.
+     - Pass `ByRef` out-parameters using `helpers["byref_i4"](0)` and read via `helpers["byref_val"](ref)`.
+     - Never hardcode English plane names (`Front Plane`); fall back to 1-based `RefPlane` feature order (1=Front, 2=Top, 3=Right) for localized SolidWorks UIs.
+     - Convert units explicitly (`helpers["mm_to_m"]` / `helpers["m_to_mm"]`, radians vs degrees) when calling raw COM APIs.
+   - **Siemens NX (`nx.run_python`)**:
+     - Always call `session.UpdateManager.DoUpdate(mark)` after modifying features/expressions and verify volume/face deltas before trusting metrics.
+     - Always call `builder.Destroy()` in `finally:` blocks to avoid leaking handles in the persistent headless daemon.
 
 ## Phase 3 — Diff & Render (Quantitative Parity & Unified Visuals)
 
@@ -63,4 +68,4 @@ Never leave milestone findings trapped in chat history or temporary directories.
 ## Security Hygiene
 
 - Never write real Tailscale IPs, personal emails, or Bearer tokens into tracked documentation or source files.
-- Keep `solidworks_mcp/config.json` and `worker_token.txt` gitignored at all times.
+- Keep `solidworks_mcp/config.json`, `nx_mcp/config.json`, and `worker_token.txt` gitignored at all times.

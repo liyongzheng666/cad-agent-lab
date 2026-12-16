@@ -6,7 +6,7 @@
 
 - **项目名称**：`<your-project-name>`
 - **本地主引擎 / 测试入口**：`<e.g. FreeCAD / OCCT / pytest / python3 run_tests.py>`
-- **远程商业真值（Oracle）**：`solidworks` MCP（Windows SolidWorks via Tailscale）
+- **远程商业真值（Oracle）**：`solidworks` MCP（`:7879`）与/或 `nx` MCP（`:7880`）（Windows via Tailscale）
 - **Obsidian 文档目录**：`docs/`（软链至 Obsidian Vault 的 `Projects/<vault-project-name>/`）
 
 ---
@@ -23,7 +23,7 @@
 
 ---
 
-## 2. 远程 SolidWorks MCP 调用规范
+## 2. 远程 SolidWorks / Siemens NX MCP 调用规范
 
 - MCP 内置工具线性单位统一为 **`mm`**，角度为 **`deg`**。
 - 使用 `solidworks.run_python` 编写远程 COM 脚本时必须遵守 4 条铁律：
@@ -31,7 +31,11 @@
   2. COM `ByRef` 输出参数必须用 `helpers["byref_i4"](0)` 传入并用 `helpers["byref_val"](ref)` 读取；
   3. 不硬编码英文基准面名（如 `Front Plane`），优先按 `RefPlane` 顺序（1=Front, 2=Top, 3=Right）兜底以兼容中文/多语言 SW；
   4. 原生 COM API 使用米和弧度，显式通过 `helpers["mm_to_m"]` / `helpers["m_to_mm"]` 换算。
-- 手动终端验证 Worker 网络时必须带 `curl --noproxy '*'`，避免被本机 HTTP 代理拦截 Tailscale `100.64.0.0/10` 网段。
+- 使用 `nx` MCP（无头 B2 / GUI B1）时必须遵守 3 条铁律：
+  1. 临界半径探测优先用单 RPC `bisect_edge_blend_radius` 或 `undo_mark` 内存回滚，减少跨机往返；圆角拒算尸检可用 `create_face_blend(trim_option="no_trim")` + `export_file(include_sheets=true)`；
+  2. 在 `nx.run_python` 中每次修改特征或参数后，**必须显式调用 `session.UpdateManager.DoUpdate(mark)`** 并核对体积/面数变化；所有 Builder 在 `finally:` 中 `Destroy()`；
+  3. 批次结束后调用 `close_document(close_all=true)` 释放内存并触发暂存目录清理。
+- 手动终端验证 Worker 网络时必须带 `curl --noproxy '*'`（`:7879/health` 或 `:7880/health`），避免被本机 HTTP 代理拦截 Tailscale `100.64.0.0/10` 网段。
 
 ---
 

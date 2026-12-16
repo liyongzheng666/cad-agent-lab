@@ -1,6 +1,8 @@
 # Sensitive runtime configs (NEVER commit real Tailscale IPs or bearer tokens)
 solidworks_mcp/config.json
 solidworks_mcp/windows_agent/worker_token.txt
+nx_mcp/config.json
+nx_mcp/windows_agent/worker_token.txt
 *.env
 .env.*
 

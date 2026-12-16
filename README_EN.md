@@ -1,7 +1,7 @@
-# CAD-Agent-Lab: Tailscale + SolidWorks MCP + Obsidian Engineering Workflow
+# CAD-Agent-Lab: Tailscale + SolidWorks / Siemens NX MCP + Obsidian Engineering Workflow
 
 > **A battle-tested, open-source cross-OS AI engineering workflow**:  
-> **macOS AI Orchestrator** + **Tailscale Mesh** + **Windows SolidWorks COM Oracle** + **Obsidian Living Knowledge Vault** + **Codified Agent Skill/Rules**.
+> **macOS AI Orchestrator** + **Tailscale Mesh** + **Windows SolidWorks COM & Siemens NX Headless Oracles** + **Obsidian Living Knowledge Vault** + **Codified Agent Skill/Rules**.
 
 [中文文档 (README.md)](./README.md) · [Workflow Mode SOP (CN)](./docs/WORKFLOW_MODE.md) · [Obsidian Output Spec (CN)](./docs/OBSIDIAN_OUTPUT_SPEC.md) · [Architecture & Setup (CN)](./docs/ARCHITECTURE_AND_SETUP.md) · [Multi-Client MCP Config](./docs/MULTI_CLIENT_MCP.md) · [Security Policy](./SECURITY.md)
 
@@ -11,16 +11,17 @@
 
 CAD geometry kernel researchers and mechanical automation engineers frequently hit three structural gaps:
 
-1. **OS Split**: Modern AI coding IDEs and C++/Python toolchains thrive on macOS/Linux, while commercial CAD ground-truth kernels (SolidWorks / Parasolid) require an interactive Windows desktop session.
+1. **OS Split**: Modern AI coding IDEs and C++/Python toolchains thrive on macOS/Linux, while commercial CAD ground-truth kernels (SolidWorks, Siemens NX / Parasolid) run on Windows workstations.
 2. **Ephemeral Experiments**: Benchmarks, screenshots, STEP comparisons, and failure analyses stay buried in chat transcripts and temporary directories instead of compounding into reusable engineering knowledge.
-3. **Ad-hoc Prompting**: Without codified agent rules and templates, every new machine or new research milestone requires re-explaining COM gotchas, verification gates, and documentation structure.
+3. **Ad-hoc Prompting**: Without codified agent rules and templates, every new machine or new research milestone requires re-explaining COM/NXOpen gotchas, verification gates, and documentation structure.
 
 **CAD-Agent-Lab** packages the full stack into a zero-bloat, copy-and-run open-source starter kit:
 
-- **`solidworks_mcp/`**: Zero-dependency macOS stdio MCP bridge (Python stdlib + macOS `sips` BMP→PNG conversion, automatic local proxy bypass) connecting over Tailscale to a single-threaded Windows COM STA Worker (`sw_http_worker.py`, dynamic `swconst.tlb` enum loading, 15 MCP tools, Base64 file upload/download).
+- **`solidworks_mcp/` (`:7879`)**: Zero-dependency macOS stdio MCP bridge (Python stdlib + macOS `sips` BMP→PNG conversion, automatic local proxy bypass) connecting over Tailscale to a single-threaded Windows COM STA Worker (`sw_http_worker.py`, dynamic `swconst.tlb` enum loading, 15 MCP tools, Base64 file upload/download).
+- **`nx_mcp/` (`:7880`)**: Persistent headless Route B2 Siemens NX daemon (`run_journal.exe`, single license checkout, uses NX's bundled Python with zero extra pip installs) + optional Route B1 GUI mode (`start_gui_bridge.py` via `Alt+F8`) + HTTP/1.1 Keep-Alive stdio bridge, exposing **16 MCP tools** with standardized 5-state diagnostics (`OK`/`WARN_OK`/`REFUSED`/`SILENT_NOOP`), single-RPC in-memory `UndoMark` radius bisection (`bisect_edge_blend_radius`), untrimmed `FaceBlend(no_trim)` sheet-body failure autopsy, `create_chamfer`, `modify_feature`, headless `UFSession.Facet` triangulation, and a dual-worker Tailscale watchdog (`cad_mcp_watchdog.ps1`).
 - **5-Phase Closed-Loop Working Mode (`F-O-D-I-K`)**:
   1. **Frame** — Define orthogonal hypotheses, positive test matrix, and explicit guardrail rejection cases.
-  2. **Oracle** — Query remote SolidWorks (Parasolid) over Tailscale for atomic reproducible ground-truth geometry and metrics.
+  2. **Oracle** — Query remote SolidWorks and/or Siemens NX (Parasolid) over Tailscale for atomic reproducible ground-truth geometry and metrics.
   3. **Diff & Render** — Quantify volume/area/topology parity and render unified 2D/3D visuals locally on macOS (immune to Windows lock-screen blank captures).
   4. **Iterate** — Implement/refine local code or CAD models and pass positive + guardrail + full regression gates.
   5. **Distill (Obsidian)** — Write standardized **Design Specs**, **Benchmark Reports**, **Visual Progress Dashboards**, and **JSON Canvas 1.0 Architecture Whiteboards** directly into the project repo's `docs/`, live-synced via symlinks into a clean Obsidian Vault.
@@ -36,24 +37,30 @@ flowchart LR
     subgraph Mac["macOS Orchestrator (Any Network)"]
         AI["AI Client (Antigravity / Claude Code / Codex / Cursor / VS Code)"]
         Skill["agent-kit (AGENTS.md + SKILL.md)"]
-        MCP["solidworks_mcp/server.py (stdlib stdio, ProxyHandler({}), sips)"]
+        SW_MCP["solidworks_mcp/server.py (stdlib stdio, ProxyHandler({}), sips)"]
+        NX_MCP["nx_mcp/server.py (stdlib stdio, HTTP/1.1 Keep-Alive)"]
         Docs["Project Repo docs/ (Specs, Reports, Assets, .canvas)"]
         Obsidian["Obsidian Vault (Symlinked Projects/ + Dataview Index)"]
 
         Skill -.-> AI
-        AI <-->|"MCP stdio"| MCP
+        AI <-->|"MCP stdio"| SW_MCP
+        AI <-->|"MCP stdio"| NX_MCP
         AI --> Docs
         Docs -.->|"ln -s live sync"| Obsidian
     end
 
-    MCP <==>|"Tailscale WireGuard (100.64.0.0/10)"| Worker
+    SW_MCP <==>|"Tailscale WireGuard (:7879)"| SW_Worker
+    NX_MCP <==>|"Tailscale WireGuard (:7880)"| NX_Worker
 
-    subgraph Win["Windows Compute / Oracle Host"]
-        FW["Windows Firewall (Allow 100.64.0.0/10 -> TCP 7879)"]
-        Worker["sw_http_worker.py (Bearer Auth + Single-Thread STA COM)"]
+    subgraph Win["Windows Compute / Dual-Oracle Host"]
+        FW["Windows Firewall (Allow 100.64.0.0/10 -> TCP 7879 & 7880)"]
+        SW_Worker["sw_http_worker.py (Bearer Auth + Single-Thread STA COM)"]
         SW["SolidWorks (Parasolid Interactive Session)"]
+        NX_Worker["nx_http_worker.py (Bearer Auth + Main-Thread Queue · B2 Headless / B1 GUI)"]
+        NX["Siemens NX (Parasolid V39 Engine)"]
 
-        FW --> Worker <-->|"pywin32 COM"| SW
+        FW --> SW_Worker <-->|"pywin32 COM"| SW
+        FW --> NX_Worker <-->|"NXOpen / UFSession"| NX
     end
 ```
 
@@ -61,29 +68,30 @@ flowchart LR
 
 ## 10-Minute Quick Start
 
-### 1. Start the Windows SolidWorks Worker
+### 1. Start the Windows SolidWorks and/or Siemens NX Worker
 
-Copy `solidworks_mcp/windows_agent/` to your Windows machine (e.g., `C:\sw_mcp\windows_agent\`), ensure Tailscale is running, and install `pywin32` on **64-bit Python 3.10+**:
+Ensure Tailscale is running on Windows, then set up either or both workers:
+
+**Option A — SolidWorks Worker (`:7879`)**: copy `solidworks_mcp/windows_agent/` to Windows (e.g., `C:\sw_mcp\windows_agent\`), install `pywin32` on **64-bit Python 3.10+**, allow TCP `7879` from Tailscale (`100.64.0.0/10`), open SolidWorks, and run `.\start_worker.ps1`:
 
 ```powershell
 cd C:\sw_mcp\windows_agent
 pip install -r requirements.txt
-```
-
-Allow TCP `7879` **only from the Tailscale CGNAT range (`100.64.0.0/10`)** in an Administrator PowerShell:
-
-```powershell
 New-NetFirewallRule -DisplayName "SolidWorks MCP Worker (Tailscale)" `
   -Direction Inbound -Protocol TCP -LocalPort 7879 -RemoteAddress 100.64.0.0/10 -Action Allow
-```
-
-Open SolidWorks (matching the privilege level of your terminal), then run:
-
-```powershell
 .\start_worker.ps1
 ```
 
-On first run, `start_worker.ps1` automatically generates a random 32-hex Bearer token into gitignored `worker_token.txt` and prints your Windows Tailscale IPv4 and token.
+**Option B — Siemens NX Worker (`:7880`, Headless B2)**: copy `nx_mcp/windows_agent/` to Windows (e.g., `C:\nx_mcp\windows_agent\`). **No external pip packages are required** (reuses NX's bundled Python runtime). Allow TCP `7880` from Tailscale (`100.64.0.0/10`) and run `.\start_worker.ps1`:
+
+```powershell
+New-NetFirewallRule -DisplayName "NX MCP Worker (Tailscale)" `
+  -Direction Inbound -Protocol TCP -LocalPort 7880 -RemoteAddress 100.64.0.0/10 -Action Allow
+cd C:\nx_mcp\windows_agent
+.\start_worker.ps1
+```
+
+On first run, each `start_worker.ps1` automatically generates a random 32-hex Bearer token into gitignored `worker_token.txt` and prints your Windows Tailscale IPv4 and token. Optionally run `nx_mcp/windows_agent/install_autostart.ps1` for a user-level auto-start watchdog monitoring both `:7879` and `:7880` (see [nx_mcp/README.md](./nx_mcp/README.md)).
 
 ### 2. Clone & Initialize Your Mac Client
 
@@ -92,10 +100,18 @@ Connect your Mac to the same Tailnet (or accept a Tailscale **Node Share** of th
 ```bash
 git clone https://github.com/liyongzheng666/cad-agent-lab.git
 cd cad-agent-lab
-./scripts/init-mac-client.sh --ip <WIN_TAILSCALE_IP> --token <TOKEN_FROM_WINDOWS>
+
+# SolidWorks only (default)
+./scripts/init-mac-client.sh --ip <WIN_TAILSCALE_IP> --token <SW_TOKEN>
+
+# Siemens NX only
+./scripts/init-mac-client.sh --target nx --ip <WIN_TAILSCALE_IP> --token <NX_TOKEN>
+
+# Both SolidWorks + Siemens NX
+./scripts/init-mac-client.sh --target all --ip <WIN_TAILSCALE_IP> --sw-token <SW_TOKEN> --nx-token <NX_TOKEN>
 ```
 
-This script verifies Python & `sips`, fixes executable permissions, creates local `solidworks_mcp/config.json`, runs the offline stdio mock test (`test_mcp.py`), probes `/health` with `--noproxy '*'`, and outputs ready-to-paste MCP configs for Antigravity, Claude Code, Codex, VS Code, Cursor, Gemini CLI, and OpenCode.
+This script verifies prerequisites, fixes executable permissions, creates local `config.json` (mode `600`), runs the offline stdio mock tests (`test_mcp.py`), probes `/health` with `--noproxy '*'`, and outputs ready-to-paste MCP configs for Antigravity, Claude Code, Codex, VS Code, Cursor, Gemini CLI, and OpenCode.
 
 ### 3. Link Your Project Docs to Obsidian & Scaffold a Milestone
 

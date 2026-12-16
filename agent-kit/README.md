@@ -1,6 +1,6 @@
 # Agent Kit — 将工作模式固化到 AI 助手
 
-本目录用于把 **「Tailscale + SolidWorks MCP 跨机验证 + 5 阶段闭环 + Obsidian 四件套输出」** 固化为 AI Agent 的长期默认行为，避免每次新开对话或换一台 Mac 都要重复交代规范。
+本目录用于把 **「Tailscale + SolidWorks / Siemens NX MCP 跨机验证 + 5 阶段闭环 + Obsidian 四件套输出」** 固化为 AI Agent 的长期默认行为，避免每次新开对话或换一台 Mac 都要重复交代规范。
 
 ## 安装方式
 

@@ -1,6 +1,6 @@
-# Tailscale + SolidWorks MCP 跨机互联架构与运维指南
+# Tailscale + SolidWorks / Siemens NX MCP 跨机互联架构与运维指南
 
-本文档详解 **Mac 编排端 ↔ Tailscale 加密内网 ↔ Windows SolidWorks COM Worker** 的完整技术实现、部署方式、代理共存避坑及故障排查。
+本文档详解 **Mac 编排端 ↔ Tailscale 加密内网 ↔ Windows SolidWorks COM (`:7879`) / Siemens NX 无头 (`:7880`) 双 Worker** 的完整技术实现、部署方式、代理共存避坑及故障排查。
 
 ---
 
@@ -10,38 +10,46 @@
 flowchart LR
     subgraph Mac["macOS 客户端（任意网络）"]
         AI["AI 客户端（Antigravity / Claude Code / Codex / VS Code）"]
-        Bridge["solidworks_mcp/server.py（纯标准库 stdio MCP）"]
+        SW_Bridge["solidworks_mcp/server.py（纯标准库 stdio MCP）"]
+        NX_Bridge["nx_mcp/server.py（纯标准库 stdio + HTTP/1.1 Keep-Alive）"]
         Cfg["config.json（热读取）"]
         Sips["/usr/bin/sips（BMP -> PNG）"]
         TS_Mac["Tailscale macOS（100.64.0.0/10）"]
 
-        AI <-->|"JSON-RPC 2.0"| Bridge
-        Cfg -.-> Bridge
-        Bridge <--> Sips
-        Bridge <-->|"HTTP POST /rpc（Bearer Token, 绕代理）"| TS_Mac
+        AI <-->|"JSON-RPC 2.0"| SW_Bridge
+        AI <-->|"JSON-RPC 2.0"| NX_Bridge
+        Cfg -.-> SW_Bridge
+        Cfg -.-> NX_Bridge
+        SW_Bridge <--> Sips
+        SW_Bridge <-->|"HTTP POST /rpc（:7879, 绕代理）"| TS_Mac
+        NX_Bridge <-->|"HTTP/1.1 Keep-Alive /rpc（:7880, 绕代理）"| TS_Mac
     end
 
     TS_Mac <==>|"WireGuard 加密隧道"| TS_Win
 
     subgraph Win["Windows 算力主机"]
         TS_Win["Tailscale Windows（100.x.y.z）"]
-        FW["Windows 防火墙（仅放行 100.64.0.0/10 -> 7879）"]
-        HTTP["ThreadingHTTPServer（0.0.0.0:7879）"]
-        STA["SolidWorksStaWorker（单线程 STA 队列 + swconst.tlb）"]
+        FW["Windows 防火墙（仅放行 100.64.0.0/10 -> 7879 & 7880）"]
+        SW_HTTP["sw_http_worker.py（:7879 · 单线程 STA 队列）"]
         SW["SolidWorks（交互式桌面会话）"]
+        NX_HTTP["nx_http_worker.py（:7880 · B2 无头 / B1 GUI 主线程队列）"]
+        NX["Siemens NX（Parasolid V39）"]
 
-        TS_Win --> FW --> HTTP <--> STA <-->|"pywin32 COM"| SW
+        TS_Win --> FW
+        FW --> SW_HTTP <-->|"pywin32 COM"| SW
+        FW --> NX_HTTP <-->|"NXOpen / UFSession"| NX
     end
 ```
 
 ### 关键工程决策
 
-1. **Mac 侧零第三方依赖**：`server.py` 全部使用 Python 3 标准库实现 MCP stdio 服务端，截图转码直接调用 macOS 内置 `/usr/bin/sips`，无需在每台 Mac 折腾 Python 虚拟环境。
-2. **热读取配置 + 环境变量覆写**：每次 MCP 工具调用实时读取同目录 `config.json`（优先读取环境变量 `SW_MCP_URL` / `SW_MCP_TOKEN` / `SW_MCP_TIMEOUT_S`），更换 IP、Token 或超时无需重启 AI 客户端。
-3. **显式绕过本机 HTTP 代理**：`server.py` 使用 `urllib.request.build_opener(urllib.request.ProxyHandler({}))`，防止 Clash / Surge 等系统 HTTP 代理把 Tailscale `100.x.y.z` 内网流量劫持到代理端口。
-4. **Windows 单线程 STA COM 队列**：HTTP 服务可并发接入，但所有 SolidWorks COM 调用全部投递到单个初始化了 `pythoncom.CoInitialize()` 的 STA 线程串行执行，彻底避免 COM 跨线程崩溃。
-5. **动态解析 `swconst.tlb`**：Worker 启动挂接 SolidWorks 后自动定位安装目录的 `swconst.tlb` 并通过 `pythoncom.LoadTypeLib` 提取全部枚举常量，兼容不同年份与 SP 版本的 SolidWorks。
-6. **跨机文件透明 Base64 传输**：无需配置 SMB 共享目录；`open_file(local_path=...)` 自动上传至 Windows `%TEMP%\sw_mcp_stage\`，`export_file` / `screenshot` 自动回传至 Mac 指定路径。
+1. **Mac 侧零第三方依赖**：`solidworks_mcp/server.py` 与 `nx_mcp/server.py` 全部使用 Python 3 标准库实现 MCP stdio 服务端，无需在每台 Mac 折腾 Python 虚拟环境。
+2. **热读取配置 + 环境变量覆写**：每次 MCP 工具调用实时读取同目录 `config.json`（优先读取环境变量 `SW_MCP_URL` / `SW_MCP_TOKEN` / `SW_MCP_TIMEOUT_S` 或 `NX_MCP_URL` / `NX_MCP_TOKEN` / `NX_MCP_TIMEOUT_S`），更换 IP、Token 或超时无需重启 AI 客户端。
+3. **显式绕过本机 HTTP 代理 + NX 长连接复用**：`solidworks_mcp` 使用 `urllib.request.build_opener(urllib.request.ProxyHandler({}))`，`nx_mcp` 使用基于 `http.client` 的直连 HTTP/1.1 Keep-Alive 客户端（含断线自动重试），彻底防止 Clash / Surge 等系统 HTTP 代理把 Tailscale `100.x.y.z` 内网流量劫持到代理端口。
+4. **Windows 主线程严格串行队列**：
+   - **SolidWorks（`:7879`）**：所有 COM 调用投递到单个初始化了 `pythoncom.CoInitialize()` 的 STA 线程串行执行，自动动态加载 `swconst.tlb`；
+   - **Siemens NX（`:7880`）**：推荐**路线 B2 无头常驻模式**（`run_journal.exe nx_http_worker.py` 单次签出许可，复用 NX 内置 Python 零额外依赖），所有 `NXOpen` / `UFSession` 调用投递到 NX 主线程串行队列，超过 `MAX_QUEUE_DEPTH=4` 时返回 HTTP `503` 与当前阻塞动作耗时；亦支持**路线 B1 GUI 模式**（NX 内 `Alt+F8` 启动 `start_gui_bridge.py` 解锁原生 `screenshot`）。
+5. **跨机文件透明 Base64 传输与暂存自动清理**：无需配置 SMB 共享目录；`open_file(local_path=...)` 自动上传至 Windows 隔离暂存目录（`%TEMP%\sw_mcp_stage\` / `%TEMP%\cad_mcp_stage\nx\`），NX Worker 会在开关文档时自动按文件数与过期时间清理旧暂存文件（保护当前已打开部件与 60s 内新文件）。
 
 ---
 
@@ -64,7 +72,22 @@ flowchart LR
    ```
 5. 打开 SolidWorks，运行 `.\start_worker.ps1`（或双击 `start_worker.bat`）。
    - 首次运行会自动生成 32 位十六进制随机 Token 保存到同目录 `worker_token.txt`（已 gitignore），并在终端输出你的 `Tailscale IPv4` 与 `token`。
-   - **开机自启**：按 `Win + R` 输入 `shell:startup`，将 `start_worker.bat` 快捷方式拖入即可。
+
+#### 部署 Siemens NX Worker（`:7880`，路线 B2 无头常驻）
+
+1. 拷贝 `nx_mcp/windows_agent/` 至固定目录（例如 `C:\nx_mcp\windows_agent\`）。**无需安装任何额外第三方 Python 包**，直接复用 NX 内置 Python 运行时。
+2. 以**管理员身份**打开 PowerShell，放行仅限 Tailscale 网段（`100.64.0.0/10`）访问 TCP `7880`：
+   ```powershell
+   New-NetFirewallRule -DisplayName "NX MCP Worker (Tailscale)" `
+     -Direction Inbound -Protocol TCP -LocalPort 7880 `
+     -RemoteAddress 100.64.0.0/10 -Action Allow
+   ```
+3. 运行 `.\start_worker.ps1`（或双击 `start_worker.bat`）：
+   - 首次运行自动生成 128-bit 随机 Token 写入同目录 `worker_token.txt`（已 gitignore）；
+   - 默认仅绑定至 Tailscale IPv4（未检测到 Tailscale 时退回 `127.0.0.1`），避免局域网暴露；
+   - 自动刷新 `UGII_BASE_DIR` / `SPLM_LICENSE_SERVER` / `SALT_LICENSE_SERVER` 环境变量并调用 `%UGII_BASE_DIR%\NXBIN\run_journal.exe` 启动常驻进程。
+4. **双引擎开机自启看门狗（可选，无需管理员权限）**：运行 `nx_mcp/windows_agent/install_autostart.ps1` 注册用户级 `AtLogOn` 计划任务，由 `cad_mcp_watchdog.ps1` 每 30 秒巡检并自动拉起离线或异常退出的 SolidWorks（`:7879`）与 Siemens NX（`:7880`）Worker。
+5. **路线 B1 GUI 调试模式（可选）**：仅当需要原生 NX 视口 `screenshot` 时，在 NX GUI 界面按 `Alt+F8` 执行 `nx_mcp/windows_agent/start_gui_bridge.py` 即可复用同一端口与 `worker_token.txt`。
 
 > [!CAUTION]
 > **Windows 权限一致性（UIPI 隔离）**：运行 `start_worker.ps1` 的终端必须与 SolidWorks 进程处于**相同的权限级别**（同为普通用户权限，或同为管理员权限），否则 `GetActiveObject("SldWorks.Application")` 会被系统拦截失败。
@@ -132,17 +155,26 @@ macOS 上运行 Clash Verge / Mihomo / Surge 等代理软件时，系统代理�
 
 ### 5.1 底层 HTTP 接口（供批量 Benchmark 脚本直连）
 
-- `GET http://<WIN_TS_IP>:7879/health`：免鉴权健康探活，返回 `{"ok": true, "service": "solidworks-com-worker", "host": "..."}`。
-- `POST http://<WIN_TS_IP>:7879/rpc`：
-  - Header：`Content-Type: application/json`、`Authorization: Bearer <TOKEN>`
-  - Body：`{"action": "<tool_name>", "params": { ... }, "timeout_s": 60}`
+- **SolidWorks（`:7879`）**：
+  - `GET http://<WIN_TS_IP>:7879/health`：免鉴权健康探活，返回 `{"ok": true, "service": "solidworks-com-worker", "host": "..."}`。
+  - `POST http://<WIN_TS_IP>:7879/rpc`：Bearer 鉴权 JSON-RPC，Body：`{"action": "<tool_name>", "params": { ... }, "timeout_s": 60}`。
+- **Siemens NX（`:7880`）**：
+  - `GET http://<WIN_TS_IP>:7880/health`：免鉴权健康探活，返回 `service`、`mode`（`headless`/`gui`）、`busy`、`busy_action`、`busy_seconds`、`pending_count`。
+  - `POST http://<WIN_TS_IP>:7880/rpc`：Bearer 鉴权 JSON-RPC（支持 HTTP/1.1 Keep-Alive），队列满载时返回 HTTP `503`。
+  - `POST http://<WIN_TS_IP>:7880/shutdown`：Bearer 鉴权优雅关停无头 Worker 并释放 NX 许可。
 
-### 5.2 `run_python` 远程编写 SolidWorks COM 脚本的 4 条铁律
+### 5.2 `run_python` 远程脚本编写铁律
 
+#### SolidWorks COM 4 条铁律
 1. **无参方法一律走 `helpers["get0"]`**：`pywin32` 晚绑定（`CDispatch`）会把部分无参方法直接求值为标量，调用 `obj.GetTitle()` 可能报 `'str'/'bool'/'float' object is not callable`；必须写成 `helpers["get0"](obj, "GetTitle")`。
 2. **`ByRef` 输出参数走 `helpers["byref_i4"]`**：如 `OpenDoc6` / `SaveAs3` 的 `Errors`/`Warnings` 参数必须传 `err = helpers["byref_i4"](0)` 并用 `helpers["byref_val"](err)` 读取，否则报 `(-2147352571, '类型不匹配。')`。
 3. **兼容非英文版 SolidWorks 基准面名**：中文版 SolidWorks 默认基准面为 `前视基准面` / `上视基准面` / `右视基准面`；选基准面时建议优先按 `RefPlane` 顺序（1=前视、2=上视、3=右视）兜底，勿硬编码 `Front Plane`。
 4. **原生 COM 单位为米和弧度**：虽然 15 个内置 MCP 工具已统一换算为 `mm`/`deg`，但在 `run_python` 内直接操作 `sw`/`doc` 对象时需使用 `helpers["mm_to_m"]`（`1e-3`）与 `helpers["m_to_mm"]`（`1000.0`）。
+
+#### Siemens NX (`nx.run_python`) 3 条铁律
+1. **每次编辑特征/表达式后必须显式 `DoUpdate`**：修改特征或表达式后务必调用 `mark = session.SetUndoMark(...)` + `session.UpdateManager.DoUpdate(mark)`，再核对体积、面积与面/边数变化，避免读到未刷新的几何状态。
+2. **所有 Builder 必须在 `finally:` 中 `Destroy()`**：常驻无头进程生命周期长，务必及时销毁 `EdgeBlendBuilder`、`FaceBlendBuilder`、`ChamferBuilder`、`StepCreator` 等句柄。
+3. **优先善用内置 `helpers` 与 `UndoMark`**：`nx.run_python` 预注入 `session`、`uf`、`work_part`、`NXOpen`、`NXOpen_UF`、`NXOpen_Features` 以及 `helpers`（`inspect_body`、`resolve_edges`、`resolve_faces`、`stage_path`、`collect_update_errors`）；批量探测临界参数时优先使用 `bisect_edge_blend_radius` 或 `undo_mark` 做内存回滚，避免反复导入 STEP。
 
 ---
 
@@ -154,5 +186,7 @@ macOS 上运行 Clash Verge / Mihomo / Surge 等代理软件时，系统代理�
 | `tailscale ping` 通但 `curl` 不通 | 未加 `--noproxy '*'`；Windows 防火墙未放行 `7879`；Worker 未运行 | 加 `--noproxy '*'` 重试；在 Win 本地测 `curl http://127.0.0.1:7879/health` |
 | `http_status: 401`, `Unauthorized` | Mac `config.json` 与 Win `worker_token.txt` / `SW_WORKER_TOKEN` 不一致 | 检查两边 Token 是否完全一致（无多余空格/换行） |
 | AI 客户端报 MCP 启动失败 | `run.sh` 无执行权限；macOS quarantine 拦截；配置写了 `~` 而非绝对路径 | 运行 `./scripts/init-mac-client.sh` 或手工 `chmod +x` + `xattr -dr com.apple.quarantine`，并核实配置中使用绝对路径 |
-| `SolidWorks STA operation '...' timed out` | Windows 端 SW 出现模态弹窗，或复杂几何重建超 60s | 检查并关闭 Windows 弹窗；复杂操作显式传 `timeout_s: 180` |
-| `screenshot` 返回黑图/白图 | Windows 处于锁屏状态，OpenGL 上下文挂起 | 解锁 Windows，或改用 `export_file(format="step")` 拉回 Mac 本地渲染 |
+| `SolidWorks STA / NX operation '...' timed out` | Windows 端出现模态弹窗，或复杂几何求解/二分超 60s | 检查并关闭 Windows 弹窗；NX 优先使用无头 B2 模式；复杂操作显式传 `timeout_s: 180` |
+| `http_status: 503`, `NX worker queue saturated` | 并发请求超过 NX 主线程队列上限（`MAX_QUEUE_DEPTH=4`） | 查 `GET :7880/health` 的 `busy_action` / `busy_seconds`，错峰或等待当前长任务完成 |
+| NX `screenshot` 提示需要 GUI 模式 | 当前运行在路线 B2 无头常驻模式 | 无头模式请改用 `export_file(step/x_t)` 或 `get_tess_triangles`；确需截屏请在 NX GUI 按 `Alt+F8` 启动 `start_gui_bridge.py` |
+| SW `screenshot` 返回黑图/白图 | Windows 处于锁屏状态，OpenGL 上下文挂起 | 解锁 Windows，或改用 `export_file(format="step")` 拉回 Mac 本地渲染 |

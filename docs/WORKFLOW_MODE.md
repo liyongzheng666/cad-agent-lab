@@ -13,7 +13,7 @@
 | 角色层 | 承载实体 | 职责边界 |
 | --- | --- | --- |
 | **编排与决策层（Brain）** | Mac 本地 AI IDE（Antigravity / Claude Code / Codex）+ 人类工程师 | 提出假设、设计正交实验矩阵、编写代码、统筹多引擎对比、生成 Obsidian 知识资产 |
-| **真值与算力层（Oracle）** | Windows 远程 SolidWorks（via Tailscale + `solidworks` MCP）+ 可选 Mac 本地内核（FreeCAD/OCCT、SolidCraft） | 提供无歧义的工业几何/参数真值，执行自动化建模、扫参、导出 STEP 与拓扑测量 |
+| **真值与算力层（Oracle）** | Windows 远程商业 CAD（SolidWorks `:7879` + Siemens NX `:7880` via Tailscale）+ 可选 Mac 本地内核（FreeCAD/OCCT、SolidCraft） | 提供无歧义的工业几何/参数真值，执行自动化建模、5 态诊断、内存级二分扫参、未裁剪片体尸检与导出 STEP |
 | **知识与复盘层（Memory）** | 项目 `docs/` 目录 + 软链聚合的 Obsidian 活知识库 | 持久化数学推导、正反用例表、可视化图集与 JSON Canvas 架构白板，供人机长期复用 |
 
 ### 1.2 5 阶段闭环流转
@@ -46,15 +46,17 @@ flowchart LR
 
 ---
 
-### 阶段 2 · Oracle（跨机 SolidWorks 真值取样）
+### 阶段 2 · Oracle（跨机 SolidWorks / Siemens NX 真值取样）
 
-**目标**：通过 Tailscale + `solidworks` MCP 稳定、可复现地获取商业 CAD 真值数据。
+**目标**：通过 Tailscale + `solidworks` / `nx` MCP 稳定、可复现地获取商业 CAD 真值数据与标准化 5 态诊断。
 
 - **标准动作**：
-  1. **先探活再批量**：先调用 `version` 与 `list_documents` 确认远程 SW 状态与当前窗口无残留脏文档。
-  2. **原子化执行**：每条实验用例独立新建或 `open_file` 打开干净模型，测量完指标或 `export_file(format="step")` 后，必须在 `finally` 中 `close_document(save=False)`，防止几十个未关闭窗口拖垮 Windows 内存。
-  3. **增量落盘（断点续跑）**：批量扫描实验（>5 条用例）必须每完成一条立即追加写入 `JSONL`（如 `results_sw.jsonl`），支持 `--resume` 断点续跑，抵御网络波动或 Windows 偶发超时。
-  4. **统一单位约定**：MCP 内置工具一律输入/输出 `mm` 与 `deg`；若在 `run_python` 中直接调 COM API，必须显式换算 `mm ↔ m`、`deg ↔ rad`，且全部无参调用走 `helpers["get0"]`。
+  1. **先探活再批量**：先调用 `version` 与 `list_documents` 确认远程 Worker 状态与当前会话无残留脏文档。
+  2. **原子化执行与零残留回滚**：
+     - **SolidWorks**：每条实验用例独立打开干净模型，测完指标或 `export_file(format="step")` 后，在 `finally` 中 `close_document(save=False)`；
+     - **Siemens NX**：优先善用 `undo_mark`、`dry_run=true` 与单 RPC `bisect_edge_blend_radius` 做内存级极速回滚探测；遇到圆角拒算时可用 `create_face_blend(trim_option="no_trim")` + `export_file(include_sheets=true)` 导出未裁剪过渡片体定位失败根因；批次结束调用 `close_document(close_all=true)`。
+  3. **增量落盘（断点续跑）**：批量扫描实验（>5 条用例）必须每完成一条立即追加写入 `JSONL`（如 `results_sw.jsonl` / `results_nx.jsonl`），支持 `--resume` 断点续跑，抵御网络波动或 Windows 偶发超时。
+  4. **统一单位与脚本规范**：MCP 内置工具一律输入/输出 `mm` 与 `deg`；`solidworks.run_python` 严格遵守 `helpers["get0"]` 与米/弧度换算，`nx.run_python` 编辑特征/表达式后必须显式调用 `session.UpdateManager.DoUpdate(mark)` 并核对体积/面数。
 - **门禁（Exit Gate）**：所有目标用例的真值数据（JSON/JSONL 或回传的 STEP 文件）已完整落盘到 Mac 本地项目目录。
 
 ---
