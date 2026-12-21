@@ -1,7 +1,9 @@
 ---
 name: cad-obsidian-workflow
-description: Execute the codified 5-phase closed-loop CAD engineering workflow (Frame -> SolidWorks / Siemens NX Tailscale Oracle -> Diff & Render -> Iterate -> Obsidian Living Vault Distillation). Use when running cross-engine CAD verification with remote SolidWorks or Siemens NX MCP over Tailscale, organizing benchmark experiments, or distilling engineering specs, visual progress reports, and JSON Canvas 1.0 architecture whiteboards into an Obsidian vault.
+description: "[Legacy alias — unified into cad-geometry-modeling] Execute the codified 5-phase closed-loop CAD engineering workflow (Frame -> SolidWorks / Siemens NX Tailscale Oracle -> Diff & Render -> Iterate -> Obsidian Living Vault Distillation)."
 ---
+
+> **Unified Skill Notice**: This workflow has been merged into the unified geometric modeling hub skill at [`../cad-geometry-modeling/SKILL.md`](../cad-geometry-modeling/SKILL.md) (see [`modules/02-cross-kernel-obsidian-workflow.md`](../cad-geometry-modeling/modules/02-cross-kernel-obsidian-workflow.md)). Run `./scripts/install-skills.sh --clean-legacy` to migrate your local symlink to `cad-geometry-modeling`.
 
 # CAD-Agent-Lab 5-Phase Workflow & Obsidian Distillation Skill
 

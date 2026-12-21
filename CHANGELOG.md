@@ -2,6 +2,21 @@
 
 All notable changes to **CAD-Agent-Lab** are documented in this file.
 
+## [v0.3.0] - 2026-12-21
+
+### Added — Unified Geometric Modeling Skill Hub (`agent-kit/skills/cad-geometry-modeling/`)
+- **Progressive-Disclosure Hub Architecture**: Consolidated current and future CAD/geometry modeling capabilities under a single master skill (`cad-geometry-modeling/SKILL.md`) with on-demand `modules/`, reusable `references/`, executable `scripts/`, and an extension template (`modules/_MODULE_TEMPLATE.md`).
+- **Module 01 — Offline HTML Research Report Style & Visualization Spec (`modules/01-html-research-report.md`)**:
+  - Codified the zero-CDN industrial precision HTML report system distilled across multi-repo CAD research reports (5 archetypes: `probe`, `anatomy`, `benchmark`, `dashboard`, `workbench`).
+  - Bundled reusable reference assets under `references/html-report/`: standardized CSS tokens & fixed engine/metric semantic palette (`design-tokens.css`), zero-dependency Canvas 2D synchronized multi-viewport 3D B-Rep viewer (`canvas-3d-viewer.js`), 1:1 world-coordinate 2D engineering anatomy SVG toolkit (`svg-2d-anatomy.js`), and archetype selection + delivery checklist (`archetypes-and-checklist.md`).
+  - Added zero-dependency Python helpers: `scripts/scaffold_html_report.py` (5-archetype HTML generator) and `scripts/check_html_report.py` (automated source-suffix redline, credential/IP/path sanitization, zero-CDN, and structure gate).
+- **Module 02 — Cross-Kernel Verification & Obsidian Workflow (`modules/02-cross-kernel-obsidian-workflow.md`)**:
+  - Unified the previous `cad-obsidian-workflow` 5-phase F-O-D-I-K loop (SolidWorks/NX MCP + Obsidian 4-artifact + JSON Canvas 1.0) into the hub skill while retaining `agent-kit/skills/cad-obsidian-workflow/` as a backwards-compatible legacy alias.
+
+### Changed — Single-Flow MCP + Skill Onboarding
+- **New `scripts/install-skills.sh`**: One-command idempotent installer supporting `--mode symlink|copy`, `--clients all|antigravity|agents`, `--clean-legacy`, `--uninstall`, and `--verify-only`. Symlink mode ensures `git pull` automatically propagates new geometry modeling modules without reinstallation.
+- **Enhanced `scripts/init-mac-client.sh`**: Integrated unified skill installation as Step `[6/6]` of Mac onboarding, adding `--skills-only`, `--skip-skills`, `--skill-mode`, and `--clean-legacy-skills` flags.
+
 ## [v0.2.0] - 2026-12-16
 
 ### Added — Siemens NX Remote MCP (`nx_mcp/`, `:7880`, 16 Tools)

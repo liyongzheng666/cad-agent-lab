@@ -21,7 +21,7 @@
 - **Siemens NX 跨机桥接层（`nx_mcp/`，`:7880`）**：采用**路线 B2 无头常驻 Worker**（`run_journal.exe` 单次签出许可、复用 NX 内置 Python 零额外依赖）+ **可选路线 B1 GUI 桥接** + **HTTP/1.1 Keep-Alive**，暴露 **16 个标准化 MCP 工具**，内置 5 态诊断契约（`OK`/`WARN_OK`/`REFUSED`/`SILENT_NOOP`）、`UndoMark` 单 RPC 内存二分半径探测、`FaceBlend(no_trim)` 未裁剪片体尸检、`create_chamfer`、`modify_feature`、无头三角网格直出，以及 SW + NX 双引擎保活看门狗。
 - **明确工作模式（`docs/WORKFLOW_MODE.md`）**：把研发过程固化为 **5 阶段闭环（Frame → Oracle → Diff & Render → Iterate → Distill）**，每一步都有明确的输入、产出和门禁标准。
 - **Obsidian 活文档体系（`obsidian-vault-starter/` + `docs/OBSIDIAN_OUTPUT_SPEC.md`）**：项目各自独立 Git 管理 `docs/`，通过**符号链接（Symlink）**零拷贝聚合进极简 Obsidian 主库（`Baseline` 主题 + `Dataview` 自动索引），每次迭代统一输出 **Design Spec + Benchmark 报告 + 视觉总览 + JSON Canvas 全景白板** 四件套。
-- **AI 行为固化包（`agent-kit/`）**：提供可直接落地的 `AGENTS.md` 模板与标准 Agent Skill（`cad-obsidian-workflow`），把工作模式直接写进 AI 的默认行为契约。
+- **统一几何建模 Skill 中心（`agent-kit/`）**：将几何调研报告离线 HTML 风格规范、5 阶段跨核闭环、Obsidian 四件套以及后续扩展的几何建模子能力统一收口为单一可扩展大 Skill（`cad-geometry-modeling`），通过 `init-mac-client.sh` / `install-skills.sh` 一次拉取、软链自动更新。
 
 ---
 
@@ -108,11 +108,18 @@ flowchart LR
 │   ├── Projects/_索引.md                      # Dataview 自动聚合看板
 │   ├── Projects/example-project/              # 含设计书、可视化报告、JSON Canvas 白板示范
 │   └── Templates/                             # Design / Benchmark / Visual Progress / Daily 模板
-├── agent-kit/                                 # ⭐ AI 行为固化包（Rules + Skill）
+├── agent-kit/                                 # ⭐ 统一几何建模 Skill 中心与项目规则包
 │   ├── AGENTS.template.md                     # 放入项目根目录的 AGENTS.md 契约模板
-│   └── skills/cad-obsidian-workflow/SKILL.md  # 标准 Agent Skill（可装入各 AI IDE）
-└── scripts/                                   # 一键初始化、三核验证与脚手架脚本
-    ├── init-mac-client.sh                     # Mac 端一键配置、自检与客户端配置生成（支持 SW/NX/all）
+│   └── skills/
+│       ├── cad-geometry-modeling/             # ⭐ 统一几何建模超级 Skill（渐进式多模块扩展架构）
+│       │   ├── SKILL.md                       # 总路由入口与全局铁律
+│       │   ├── modules/                       # 01-HTML 调研报告规范 · 02-跨核 Obsidian 闭环 · 扩展模板
+│       │   ├── references/html-report/        # CSS 设计令牌 · 零依赖同步 3D Canvas · 1:1 2D SVG · 清单
+│       │   └── scripts/                       # HTML 脚手架（scaffold）与交付门禁检查（check）
+│       └── cad-obsidian-workflow/             # [兼容留存] 已并入 cad-geometry-modeling 模块 02
+└── scripts/                                   # 一键初始化、Skill 挂载、三核验证与脚手架脚本
+    ├── init-mac-client.sh                     # Mac 端一键配置 MCP + 统一大 Skill（支持 SW/NX/all/--skills-only）
+    ├── install-skills.sh                      # 独立一键软链/复制挂载 cad-geometry-modeling 超级 Skill
     ├── tri-kernel-verify.py                   # SolidWorks + Siemens NX + 本地 OCCT 三核并发验证
     ├── link-project-to-vault.sh               # 一键软链项目 docs/ 到 Obsidian Vault
     └── scaffold-obsidian-report.py            # 一键生成新专题的文档 + Canvas 白板骨架
@@ -160,7 +167,7 @@ flowchart LR
    # 一键同时初始化 SolidWorks + Siemens NX
    ./scripts/init-mac-client.sh --target all --ip <WIN_TAILSCALE_IP> --sw-token <SW_TOKEN> --nx-token <NX_TOKEN>
    ```
-   脚本会自动修复脚本权限、生成本地 `config.json`（权限 `600`）、运行离线协议自检（`test_mcp.py`）、执行 `curl --noproxy '*'` 连通性探活，并打印可直接粘贴到 Antigravity / Claude Code / Codex / VS Code 的绝对路径配置。
+   脚本会自动修复脚本权限、生成本地 `config.json`（权限 `600`）、运行离线协议自检（`test_mcp.py`）、执行 `curl --noproxy '*'` 连通性探活、**自动软链挂载统一的 `cad-geometry-modeling` 超级 Skill**，并打印可直接粘贴到 Antigravity / Claude Code / Codex / VS Code 的绝对路径配置。如只需更新或单独安装 Skill，可运行 `./scripts/init-mac-client.sh --skills-only` 或 `./scripts/install-skills.sh --clean-legacy`。
 
 ### 第 3 步：建立极简 Obsidian 活知识库
 
@@ -181,13 +188,13 @@ flowchart LR
      --title "悬崖边扫描圆角 V1 方案"
    ```
 
-### 第 4 步：把工作模式固化到 AI Agent
+### 第 4 步：把几何建模规范与工作模式固化到 AI Agent
 
 参考 [agent-kit/README.md](./agent-kit/README.md)：
 - 将 `agent-kit/AGENTS.template.md` 复制到你的项目根目录并重命名为 `AGENTS.md`（或 `CLAUDE.md`）；
-- 将 `agent-kit/skills/cad-obsidian-workflow/` 复制或软链到 `~/.gemini/config/skills/`（Antigravity）或 `~/.agents/skills/`（通用 Agent Skill 目录）。
+- 运行 `./scripts/install-skills.sh --clean-legacy`（或已在第 2 步通过 `init-mac-client.sh` 自动完成），将统一的 `cad-geometry-modeling` 超级 Skill 软链至 `~/.agents/skills/` 与 `~/.gemini/config/skills/`。
 
-从此以后，你在任意一台 Mac 上开启新对话，AI 都会自动遵循 **5 阶段闭环**、正确规避 SolidWorks COM 陷阱，并在每个里程碑自动产出规范的 Obsidian 笔记与 `.canvas` 架构白板。
+从此以后，你在任意一台 Mac 上开启新对话，AI 都会自动按需加载 **离线 HTML 调研报告规范**、**5 阶段跨核闭环**以及后续持续沉淀进 `modules/` 的所有几何建模专题能力；跨机更新只需执行一次 `git pull`。
 
 ---
 

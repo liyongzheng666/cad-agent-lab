@@ -16,12 +16,17 @@ SW_PORT="7879"
 NX_PORT="7880"
 TIMEOUT_S="60"
 SKIP_NETWORK=0
+INSTALL_SKILLS=1
+SKILLS_ONLY=0
+SKILL_MODE="symlink"
+CLEAN_LEGACY_SKILLS=0
 
 usage() {
   cat <<EOF
 Usage: $(basename "$0") [options]
 
-Initialize macOS remote CAD MCP client(s) in this repository (SolidWorks and/or Siemens NX).
+Initialize macOS remote CAD MCP client(s) and install the unified geometric
+modeling skill (cad-geometry-modeling) in one workflow.
 
 Options:
   --target <solidworks|nx|all>  Which MCP client to initialize (default: solidworks)
@@ -34,6 +39,10 @@ Options:
   --nx-port <PORT>              Siemens NX worker port (default: 7880)
   --timeout <SECONDS>           Default RPC timeout in seconds (default: 60)
   --skip-network                Skip live curl /health probe (offline setup)
+  --skills-only                 Install/sync the unified Skill only (skip MCP setup)
+  --skip-skills                 Skip unified Skill installation (MCP setup only)
+  --skill-mode <symlink|copy>   Skill install mode (default: symlink, auto-updates on git pull)
+  --clean-legacy-skills         Remove legacy 'cad-obsidian-workflow' symlinks after installing
   -h, --help                    Show this help message
 EOF
 }
@@ -50,10 +59,28 @@ while [[ $# -gt 0 ]]; do
     --nx-port) NX_PORT="${2:-}"; shift 2 ;;
     --timeout) TIMEOUT_S="${2:-}"; shift 2 ;;
     --skip-network) SKIP_NETWORK=1; shift ;;
+    --skills-only) SKILLS_ONLY=1; shift ;;
+    --skip-skills) INSTALL_SKILLS=0; shift ;;
+    --skill-mode) SKILL_MODE="${2:-}"; shift 2 ;;
+    --clean-legacy-skills) CLEAN_LEGACY_SKILLS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage; exit 1 ;;
   esac
 done
+
+run_skill_install() {
+  local extra_flags=(--mode "$SKILL_MODE")
+  if [[ "$CLEAN_LEGACY_SKILLS" -eq 1 ]]; then
+    extra_flags+=(--clean-legacy)
+  fi
+  chmod +x "$SCRIPT_DIR/install-skills.sh"
+  "$SCRIPT_DIR/install-skills.sh" "${extra_flags[@]}"
+}
+
+if [[ "$SKILLS_ONLY" -eq 1 ]]; then
+  run_skill_install
+  exit 0
+fi
 
 case "$TARGET" in
   solidworks|nx|all) ;;
@@ -76,7 +103,7 @@ ENABLE_NX=0
 [[ "$TARGET" == "solidworks" || "$TARGET" == "all" ]] && ENABLE_SW=1
 [[ "$TARGET" == "nx" || "$TARGET" == "all" ]] && ENABLE_NX=1
 
-echo "==> [1/5] Checking macOS prerequisites (python3, sips, tailscale)..."
+echo "==> [1/6] Checking macOS prerequisites (python3, sips, tailscale)..."
 if command -v python3 >/dev/null 2>&1; then
   PYTHON_BIN="$(command -v python3)"
 elif [[ -x "/opt/homebrew/bin/python3" ]]; then
@@ -152,7 +179,7 @@ probe_health() {
   fi
 }
 
-echo "==> [2/5] Fixing executable permissions and clearing quarantine attributes..."
+echo "==> [2/6] Fixing executable permissions and clearing quarantine attributes..."
 if [[ "$ENABLE_SW" -eq 1 ]]; then
   chmod +x "$SW_DIR/run.sh" "$SW_DIR/test_mcp.py"
   command -v xattr >/dev/null 2>&1 && xattr -dr com.apple.quarantine "$SW_DIR" 2>/dev/null || true
@@ -162,20 +189,27 @@ if [[ "$ENABLE_NX" -eq 1 ]]; then
   command -v xattr >/dev/null 2>&1 && xattr -dr com.apple.quarantine "$NX_DIR" 2>/dev/null || true
 fi
 
-echo "==> [3/5] Writing local config.json file(s) (gitignored)..."
+echo "==> [3/6] Writing local config.json file(s) (gitignored)..."
 [[ "$ENABLE_SW" -eq 1 ]] && write_config "$SW_DIR" "solidworks" "$SW_PORT" "$SW_TOKEN"
 [[ "$ENABLE_NX" -eq 1 ]] && write_config "$NX_DIR" "nx" "$NX_PORT" "$NX_TOKEN"
 
-echo "==> [4/5] Running offline stdio MCP self-test(s)..."
+echo "==> [4/6] Running offline stdio MCP self-test(s)..."
 [[ "$ENABLE_SW" -eq 1 ]] && "$PYTHON_BIN" "$SW_DIR/test_mcp.py"
 [[ "$ENABLE_NX" -eq 1 ]] && "$PYTHON_BIN" "$NX_DIR/test_mcp.py"
 
 if [[ "$SKIP_NETWORK" -eq 0 && -n "$WIN_IP" ]]; then
-  echo "==> [5/5] Probing Windows worker health (bypassing local proxy)..."
+  echo "==> [5/6] Probing Windows worker health (bypassing local proxy)..."
   [[ "$ENABLE_SW" -eq 1 ]] && probe_health "SolidWorks" "$SW_PORT"
   [[ "$ENABLE_NX" -eq 1 ]] && probe_health "Siemens NX" "$NX_PORT"
 else
-  echo "==> [5/5] Skipped live network probe."
+  echo "==> [5/6] Skipped live network probe."
+fi
+
+if [[ "$INSTALL_SKILLS" -eq 1 ]]; then
+  echo "==> [6/6] Installing unified CAD Geometry Modeling Skill..."
+  run_skill_install
+else
+  echo "==> [6/6] Skipped unified Skill installation (--skip-skills)."
 fi
 
 SW_RUN_SH="$(cd "$SW_DIR" && pwd)/run.sh"

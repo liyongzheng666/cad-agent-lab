@@ -26,7 +26,7 @@ CAD geometry kernel researchers and mechanical automation engineers frequently h
   4. **Iterate** — Implement/refine local code or CAD models and pass positive + guardrail + full regression gates.
   5. **Distill (Obsidian)** — Write standardized **Design Specs**, **Benchmark Reports**, **Visual Progress Dashboards**, and **JSON Canvas 1.0 Architecture Whiteboards** directly into the project repo's `docs/`, live-synced via symlinks into a clean Obsidian Vault.
 - **`obsidian-vault-starter/`**: Minimal Obsidian vault starter (`Baseline` theme + `Dataview` auto-index + 4 Markdown templates + valid `.canvas` whiteboard sample).
-- **`agent-kit/`**: Ready-to-install `AGENTS.template.md` and `cad-obsidian-workflow` Agent Skill so AI assistants permanently follow the workflow across machines and sessions.
+- **`agent-kit/`**: Ready-to-install `AGENTS.template.md` and the unified, modular **`cad-geometry-modeling`** hub skill (combining the offline HTML research report design system, the 5-phase SW/NX + Obsidian workflow, and a module template for future geometry modeling capabilities), automatically linked via `init-mac-client.sh` / `install-skills.sh`.
 
 ---
 
@@ -111,7 +111,7 @@ cd cad-agent-lab
 ./scripts/init-mac-client.sh --target all --ip <WIN_TAILSCALE_IP> --sw-token <SW_TOKEN> --nx-token <NX_TOKEN>
 ```
 
-This script verifies prerequisites, fixes executable permissions, creates local `config.json` (mode `600`), runs the offline stdio mock tests (`test_mcp.py`), probes `/health` with `--noproxy '*'`, and outputs ready-to-paste MCP configs for Antigravity, Claude Code, Codex, VS Code, Cursor, Gemini CLI, and OpenCode.
+This script verifies prerequisites, fixes executable permissions, creates local `config.json` (mode `600`), runs the offline stdio mock tests (`test_mcp.py`), probes `/health` with `--noproxy '*'`, **symlinks the unified `cad-geometry-modeling` skill**, and outputs ready-to-paste MCP configs for Antigravity, Claude Code, Codex, VS Code, Cursor, Gemini CLI, and OpenCode. Use `./scripts/init-mac-client.sh --skills-only` or `./scripts/install-skills.sh --clean-legacy` to install/sync the skill standalone.
 
 ### 3. Link Your Project Docs to Obsidian & Scaffold a Milestone
 
@@ -129,7 +129,7 @@ python3 scripts/scaffold-obsidian-report.py \
 
 ### 4. Codify the Workflow into Your AI Agent
 
-Copy `agent-kit/AGENTS.template.md` into your repository root as `AGENTS.md`, and install `agent-kit/skills/cad-obsidian-workflow` into your AI client's skills directory (see [agent-kit/README.md](./agent-kit/README.md)).
+Copy `agent-kit/AGENTS.template.md` into your repository root as `AGENTS.md`, and run `./scripts/install-skills.sh --clean-legacy` (also invoked automatically by `init-mac-client.sh`) to symlink the unified `cad-geometry-modeling` hub skill into `~/.agents/skills/` and `~/.gemini/config/skills/` (see [agent-kit/README.md](./agent-kit/README.md)). Future geometry modeling modules added to this repo take effect automatically on `git pull`.
 
 ---
 

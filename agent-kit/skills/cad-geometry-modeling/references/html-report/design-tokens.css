@@ -1,0 +1,307 @@
+/* ==========================================================================
+   CAD Geometry Modeling — Industrial Precision HTML Report Design Tokens
+   Zero external dependencies · Light-first engineering palette + optional dark
+   ========================================================================== */
+
+:root {
+  /* 1. Neutral Surfaces & Ink (Light-first industrial canvas) */
+  --bg: #f6f8fa;               /* Page canvas (or #f1f5f9 for higher card contrast) */
+  --surface: #ffffff;          /* Primary card / workbench panel */
+  --surface-subtle: #f8fafc;   /* Table header / toolbar / subtle block */
+  --surface-muted: #f0f4f7;    /* Inline code / chip background */
+  --surface-code: #0f172a;     /* Dark formula box / kernel trace console */
+
+  --ink: #0f172a;              /* Headings & primary labels */
+  --ink-body: #334155;         /* Body text */
+  --ink-muted: #475467;        /* Captions, metadata, secondary copy */
+  --border: #d0d7de;           /* Structural panel border */
+  --border-soft: #e2e8f0;      /* Inner divider / table row rule */
+
+  /* 2. Fixed Semantic Engine & Metric Palette */
+  --accent: #007377;           /* Industrial Teal: probe / primary algorithm / R1 */
+  --accent-strong: #00575a;
+  --accent-soft: #e6f4f4;
+
+  --eng-base: #334155;         /* Baseline / Orig OCCT */
+  --eng-base-soft: #f1f5f9;
+  --eng-nx: #0284c7;           /* Siemens NX / Info / Engineering Blue */
+  --eng-nx-soft: #e0f2fe;
+  --eng-brand: #1d4ed8;        /* Dashboard primary brand blue */
+  --eng-brand-soft: #eff6ff;
+  --eng-sw: #6d28d9;           /* SolidWorks / SW-Parity / R2 */
+  --eng-sw-soft: #ede9fe;
+  --eng-diff: #e11d48;         /* Legacy / Deviation / Guardrail Refuse / Fail */
+  --eng-diff-soft: #fff1f2;
+  --eng-gold: #d97706;         /* Live Oracle / Warning / Hidden Sub-feature */
+  --eng-gold-soft: #fffbeb;
+  --geom-dist: #ea580c;        /* Distance D dimension highlight */
+  --geom-dist-soft: #ffedd5;
+  --geom-ang: #059669;         /* Angle alpha sector highlight / Exact Match OK */
+  --geom-ang-soft: #d1fae5;
+
+  /* 3. Status Tokens */
+  --ok: #15803d;
+  --ok-soft: #f0fdf4;
+  --ok-border: #86efac;
+  --warn: #b45309;
+  --warn-soft: #fffbeb;
+  --warn-border: #fde68a;
+  --fail: #b91c1c;
+  --fail-soft: #fef2f2;
+  --fail-border: #fca5a5;
+
+  /* 4. Typography (Native CJK + Engineering Mono, strictly 3 body steps) */
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --fs-h2: 1.35rem;
+  --fs-body: 0.9375rem;
+  --fs-sm: 0.8125rem;
+
+  /* 5. Geometry & Motion */
+  --radius: 10px;
+  --radius-sm: 6px;
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --max-w: 1280px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 72px;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.62;
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}
+
+body {
+  margin: 0;
+  padding: 0 0 56px;
+  font-size: var(--fs-body);
+  color: var(--ink-body);
+  overflow-x: clip;
+}
+
+code, .mono {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  font-variant-numeric: tabular-nums;
+}
+
+:not(pre) > code {
+  background: var(--surface-muted);
+  color: var(--accent-strong);
+  padding: 0.1em 0.36em;
+  border-radius: 4px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.wrap {
+  max-width: var(--max-w);
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+/* Header Option 1: Sticky Glass Single-Line Header (Archetype A / E) */
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(246, 248, 250, 0.92);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+/* Header Option 2: Deep Engineering Gradient Hero (Archetype B / C) */
+.hero {
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 48%, #0c4a6e 82%, #312e81 100%);
+  color: #ffffff;
+  padding: 30px 24px 26px;
+}
+.hero h1 {
+  margin: 6px 0 8px;
+  font-size: clamp(1.45rem, 2.6vw, 1.85rem);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+.hero p {
+  margin: 0;
+  color: #cbd5e1;
+  max-width: 78ch;
+  font-size: 0.9rem;
+}
+
+.badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #e2e8f0;
+}
+
+/* Analogy Strip & Insight Callout */
+.analogy-strip {
+  margin-top: 16px;
+  padding: 14px 18px;
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  border-left: 4px solid var(--accent);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  box-shadow: var(--shadow-sm);
+}
+
+.insight-box {
+  margin-top: 16px;
+  padding: 14px 18px;
+  border-radius: var(--radius);
+  background: linear-gradient(90deg, #f0f9ff 0%, #f5f3ff 100%);
+  border: 1px solid #bae6fd;
+  color: var(--ink);
+  font-size: 0.875rem;
+}
+
+/* Executive KPI Grid */
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin: 20px 0;
+}
+@media (max-width: 1120px) { .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px)  { .kpi-row { grid-template-columns: 1fr; } }
+
+.kpi {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--eng-base);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  box-shadow: var(--shadow-sm);
+}
+.kpi.k-teal { border-top-color: var(--accent); }
+.kpi.k-nx   { border-top-color: var(--eng-nx); }
+.kpi.k-sw   { border-top-color: var(--eng-sw); }
+.kpi.k-diff { border-top-color: var(--eng-diff); }
+.kpi.k-gold { border-top-color: var(--eng-gold); }
+
+/* Primary Content Panel */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+  margin-bottom: 20px;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Control Toolbar */
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  margin-bottom: 14px;
+}
+
+/* Container-Query Responsive Matrix Table */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-weight: 700;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+tbody td, tbody th {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-soft);
+  vertical-align: top;
+}
+tbody tr:hover td, tbody tr:hover th {
+  background: #fafcff;
+}
+
+@container (width < 640px) {
+  .responsive-stack table,
+  .responsive-stack thead,
+  .responsive-stack tbody,
+  .responsive-stack tr,
+  .responsive-stack th,
+  .responsive-stack td {
+    display: block;
+    width: 100%;
+  }
+  .responsive-stack thead { display: none; }
+  .responsive-stack tbody tr {
+    padding: 8px 0;
+    border-bottom: 2px solid var(--border);
+  }
+  .responsive-stack tbody td::before {
+    content: attr(data-label) "：";
+    font-weight: 700;
+    color: var(--ink-muted);
+  }
+}
+
+/* Native Modal Dialog with Scroll Containment */
+dialog.cad-dialog {
+  width: min(1160px, 95vw);
+  max-height: 92vh;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+}
+dialog.cad-dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog.cad-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(2px);
+}
