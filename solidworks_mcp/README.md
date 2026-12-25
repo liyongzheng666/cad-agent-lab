@@ -17,6 +17,7 @@
 - `windows_agent/sw_http_worker.py`：Windows 侧 HTTP/1.1 + 单线程 STA COM Worker（启动自动解析 `swconst.tlb`）
 - `windows_agent/start_worker.ps1` / `start_worker.bat`：Windows 启动脚本（首次运行自动生成高熵随机 Token 写入本地 `worker_token.txt`，默认仅绑定 Tailscale IPv4）
 - `windows_agent/requirements.txt`：Windows 唯一依赖（`pywin32>=306`）
+- `pk_probe/`：**进程内白盒探针套件**（C# `ISwAddin` `PkProbeAddin4.cs` `PK_DEBUG` 录播 + `PkProbeAddin6.cs` 22 项 `PartDoc` 事件探针 + `sw_rollback_snapshot.py` 特征回滚 `.x_b`/`.x_t` 快照 + 一键编译注册/卸载脚本，详见 [pk_probe/README.md](./pk_probe/README.md)）
 
 ## 快速部署（3 步）
 

@@ -2,6 +2,20 @@
 
 All notable changes to **CAD-Agent-Lab** are documented in this file.
 
+## [v0.4.0] - 2026-12-25
+
+### Added — Dual-Kernel Parasolid White-Box Probe Suite (Siemens NX + SolidWorks)
+- **SolidWorks In-Process White-Box Probe Kit (`solidworks_mcp/pk_probe/`)**:
+  - **Channel 1 — `PkProbeAddin4.cs` (`PK_DEBUG` Recorder)**: Read-only C# `ISwAddin` (`{7E3A9C41-5B2D-4F6A-9D18-2C4E8A1B6F06}`) registered in 64-bit HKLM with `SetAddinCallbackInfo2` and `Control.BeginInvoke` SW main-thread marshalling; exposes `Ping()`, `Info()`, `Start(key, transmit)` (`transmit_parts=0|1` with automatic `PK_SESSION_ask/set_journalling` save/restore), and `Stop()` to out-of-process `solidworks.run_python` via `sw.GetAddInObject`.
+  - **Channel 2 — `PkProbeAddin6.cs` (`PartDoc` Event Probe)**: Read-only C# `ISwAddin` (`{7E3A9C41-5B2D-4F6A-9D18-2C4E8A1B6F08}`) subscribing to 22 `DPartDocEvents_Event` callbacks strictly on the SW main thread (`AddItemNotify` with feature/sub-feature tree inspection, `ConfigurationChangeNotify` with `IDimension`/`IDisplayDimension`/`IFeature` introspection, `DimensionChangeNotify`, `Regen*`, `Undo*`, plus `Mark`, `DumpEvents`, and `SaveEvents`).
+  - **Channel 3 — `sw_rollback_snapshot.py`**: Feature-level `EditRollback(4, name)` `.x_b`/`.x_t` exporter with MD5 fingerprints, `VARIANT(VT_DISPATCH, None)` COM handling, and guaranteed rollback restoration in `finally`.
+  - **One-Command Windows Lifecycle**: Added `register_sw_probes.py` (64-bit `csc.exe` build + `RegAsm /codebase` + HKLM/HKCU SolidWorks Addin keys) and `unregister_sw_probes.py` (clean teardown across legacy and current GUIDs `F03`–`F08`).
+- **Unified Skill Hub Modules 03 & 04 (`agent-kit/skills/cad-geometry-modeling/`)**:
+  - **Module 03 — NX / Parasolid `PK_FACE_change` 3-Channel Probe (`modules/03-nx-pk-debug-whitebox-probe.md` + `scripts/nx_pk_face_change_probe.py`)**: Fuses `PK_DEBUG` entry capture, depth-aware exit `tracking` decode (`ps_tag` → `nodeID`), and pre/post full-model topology 5-state diffing.
+  - **Module 04 — SolidWorks In-Process White-Box Probe SOP (`modules/04-sw-pk-debug-whitebox-probe.md`)**: Codifies deployment, 3-channel capture, verified SW 2026 (`PSKERNEL 37.01.250`) call-chain findings, and anti-patterns.
+  - **Offline Parasolid Trace Analysis Toolkit (`scripts/`)**: Added zero-dependency streaming `pk_trace_parser.py` and `pk_trace_parts.py` (embedded `plm:XTData` extractor), plus `pk_model_dump.py`, `pk_chain.py`, and `pk_fix_blends_io.py` (optional `parasolid-kit` B-Rep `node_id` alignment & isometric SVG wireframes).
+- **Installer & Hygiene Sync**: Updated `scripts/install-skills.sh` to validate Modules `03`–`04` and compile all new helper scripts; updated `.gitignore`, `README.md`, `README_EN.md`, `agent-kit/README.md`, and `solidworks_mcp/README.md`.
+
 ## [v0.3.0] - 2026-12-21
 
 ### Added — Unified Geometric Modeling Skill Hub (`agent-kit/skills/cad-geometry-modeling/`)

@@ -22,8 +22,15 @@ desktop.ini
 .obsidian/workspace-mobile.json
 .trash/
 
-# Large temporary CAD exports / screenshots
+# Large temporary CAD exports / screenshots / probe build artifacts
 *.bmp
 *.FCBak
 tmp/
 scratch/
+solidworks_mcp/pk_probe/*.dll
+solidworks_mcp/pk_probe/*.pdb
+solidworks_mcp/pk_probe/*.log
+solidworks_mcp/pk_probe/*.xml
+solidworks_mcp/pk_probe/*.xml.gz
+solidworks_mcp/pk_probe/*.x_b
+solidworks_mcp/pk_probe/*.x_t

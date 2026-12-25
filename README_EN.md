@@ -26,7 +26,8 @@ CAD geometry kernel researchers and mechanical automation engineers frequently h
   4. **Iterate** — Implement/refine local code or CAD models and pass positive + guardrail + full regression gates.
   5. **Distill (Obsidian)** — Write standardized **Design Specs**, **Benchmark Reports**, **Visual Progress Dashboards**, and **JSON Canvas 1.0 Architecture Whiteboards** directly into the project repo's `docs/`, live-synced via symlinks into a clean Obsidian Vault.
 - **`obsidian-vault-starter/`**: Minimal Obsidian vault starter (`Baseline` theme + `Dataview` auto-index + 4 Markdown templates + valid `.canvas` whiteboard sample).
-- **`agent-kit/`**: Ready-to-install `AGENTS.template.md` and the unified, modular **`cad-geometry-modeling`** hub skill (combining the offline HTML research report design system, the 5-phase SW/NX + Obsidian workflow, and a module template for future geometry modeling capabilities), automatically linked via `init-mac-client.sh` / `install-skills.sh`.
+- **`agent-kit/`**: Ready-to-install `AGENTS.template.md` and the unified, modular **`cad-geometry-modeling`** hub skill (combining the offline HTML research report design system, the 5-phase SW/NX + Obsidian workflow, **dual-kernel Parasolid white-box probes for Siemens NX and SolidWorks + offline trace analysis scripts**, and a module template for future geometry modeling capabilities), automatically linked via `init-mac-client.sh` / `install-skills.sh`.
+- **`solidworks_mcp/pk_probe/`**: Read-only Windows in-process C# `ISwAddin` white-box probe kit for SolidWorks (`PkProbeAddin4.cs` `PK_DEBUG` recorder with `transmit_parts`, `PkProbeAddin6.cs` 22-event `PartDoc` main-thread recorder, `sw_rollback_snapshot.py` feature-level `.x_b`/`.x_t` snapshotter, plus one-command `register_sw_probes.py` / `unregister_sw_probes.py`).
 
 ---
 

@@ -21,7 +21,7 @@
 - **Siemens NX 跨机桥接层（`nx_mcp/`，`:7880`）**：采用**路线 B2 无头常驻 Worker**（`run_journal.exe` 单次签出许可、复用 NX 内置 Python 零额外依赖）+ **可选路线 B1 GUI 桥接** + **HTTP/1.1 Keep-Alive**，暴露 **16 个标准化 MCP 工具**，内置 5 态诊断契约（`OK`/`WARN_OK`/`REFUSED`/`SILENT_NOOP`）、`UndoMark` 单 RPC 内存二分半径探测、`FaceBlend(no_trim)` 未裁剪片体尸检、`create_chamfer`、`modify_feature`、无头三角网格直出，以及 SW + NX 双引擎保活看门狗。
 - **明确工作模式（`docs/WORKFLOW_MODE.md`）**：把研发过程固化为 **5 阶段闭环（Frame → Oracle → Diff & Render → Iterate → Distill）**，每一步都有明确的输入、产出和门禁标准。
 - **Obsidian 活文档体系（`obsidian-vault-starter/` + `docs/OBSIDIAN_OUTPUT_SPEC.md`）**：项目各自独立 Git 管理 `docs/`，通过**符号链接（Symlink）**零拷贝聚合进极简 Obsidian 主库（`Baseline` 主题 + `Dataview` 自动索引），每次迭代统一输出 **Design Spec + Benchmark 报告 + 视觉总览 + JSON Canvas 全景白板** 四件套。
-- **统一几何建模 Skill 中心（`agent-kit/`）**：将几何调研报告离线 HTML 风格规范、5 阶段跨核闭环、Obsidian 四件套以及后续扩展的几何建模子能力统一收口为单一可扩展大 Skill（`cad-geometry-modeling`），通过 `init-mac-client.sh` / `install-skills.sh` 一次拉取、软链自动更新。
+- **统一几何建模 Skill 中心（`agent-kit/`）**：将几何调研报告离线 HTML 风格规范、5 阶段跨核闭环、**双商用核白盒探针（NX `PK_FACE_change` 3 通道探针 + SolidWorks 进程内 `ISwAddin` `PK_DEBUG` / `PartDoc` 事件 / 特征回滚快照 + 离线 Parasolid 轨迹解析工具链）**、Obsidian 四件套以及后续扩展的几何建模子能力统一收口为单一可扩展大 Skill（`cad-geometry-modeling`），通过 `init-mac-client.sh` / `install-skills.sh` 一次拉取、软链自动更新。
 
 ---
 
@@ -83,7 +83,7 @@ flowchart LR
 .
 ├── README.md                                  # 中文主入口
 ├── README_EN.md                               # 英文主入口
-├── CHANGELOG.md                               # 版本更新说明（v0.2.0 / v0.1.0）
+├── CHANGELOG.md                               # 版本更新说明（v0.4.0 / v0.3.0 / v0.2.0 / v0.1.0）
 ├── LICENSE                                    # MIT 协议
 ├── SECURITY.md                                # 安全模型、run_python 风险与 Token 轮换
 ├── docs/
@@ -96,7 +96,8 @@ flowchart LR
 │   ├── run.sh                                 # 自适应 Python 路径的启动脚本
 │   ├── config.example.json                    # 配置模板
 │   ├── test_mcp.py                            # 离线 Mock 18 工具协议自检
-│   └── windows_agent/                         # Windows 侧 HTTP/1.1 + COM STA Worker
+│   ├── windows_agent/                         # Windows 侧 HTTP/1.1 + COM STA Worker
+│   └── pk_probe/                              # ⭐ 进程内白盒探针套件（PK_DEBUG + PartDoc 事件 + 回滚快照）
 ├── nx_mcp/                                    # 脱敏版 Siemens NX 远程 MCP（Mac + Windows，16 工具）
 │   ├── server.py                              # Mac 侧纯标准库 Keep-Alive MCP 桥接
 │   ├── run.sh                                 # 自适应 Python 路径的启动脚本
@@ -113,9 +114,9 @@ flowchart LR
 │   └── skills/
 │       ├── cad-geometry-modeling/             # ⭐ 统一几何建模超级 Skill（渐进式多模块扩展架构）
 │       │   ├── SKILL.md                       # 总路由入口与全局铁律
-│       │   ├── modules/                       # 01-HTML 调研报告规范 · 02-跨核 Obsidian 闭环 · 扩展模板
+│       │   ├── modules/                       # 01-HTML 报告 · 02-跨核闭环 · 03-NX 白盒探针 · 04-SW 白盒探针 · 扩展模板
 │       │   ├── references/html-report/        # CSS 设计令牌 · 零依赖同步 3D Canvas · 1:1 2D SVG · 清单
-│       │   └── scripts/                       # HTML 脚手架（scaffold）与交付门禁检查（check）
+│       │   └── scripts/                       # HTML 脚手架/门禁 · NX 白盒探针 · Parasolid 轨迹流式解析工具链
 │       └── cad-obsidian-workflow/             # [兼容留存] 已并入 cad-geometry-modeling 模块 02
 └── scripts/                                   # 一键初始化、Skill 挂载、三核验证与脚手架脚本
     ├── init-mac-client.sh                     # Mac 端一键配置 MCP + 统一大 Skill（支持 SW/NX/all/--skills-only）

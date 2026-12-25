@@ -60,16 +60,28 @@ verify_skill_bundle() {
   [[ -f "$SKILL_SRC/SKILL.md" ]] || { echo "ERROR: Missing $SKILL_SRC/SKILL.md" >&2; exit 1; }
   [[ -f "$SKILL_SRC/modules/01-html-research-report.md" ]] || { echo "ERROR: Missing module 01" >&2; exit 1; }
   [[ -f "$SKILL_SRC/modules/02-cross-kernel-obsidian-workflow.md" ]] || { echo "ERROR: Missing module 02" >&2; exit 1; }
+  [[ -f "$SKILL_SRC/modules/03-nx-pk-debug-whitebox-probe.md" ]] || { echo "ERROR: Missing module 03" >&2; exit 1; }
+  [[ -f "$SKILL_SRC/modules/04-sw-pk-debug-whitebox-probe.md" ]] || { echo "ERROR: Missing module 04" >&2; exit 1; }
   [[ -f "$SKILL_SRC/modules/_MODULE_TEMPLATE.md" ]] || { echo "ERROR: Missing _MODULE_TEMPLATE.md" >&2; exit 1; }
-  [[ -f "$SKILL_SRC/scripts/scaffold_html_report.py" ]] || { echo "ERROR: Missing scaffold_html_report.py" >&2; exit 1; }
-  [[ -f "$SKILL_SRC/scripts/check_html_report.py" ]] || { echo "ERROR: Missing check_html_report.py" >&2; exit 1; }
 
-  chmod +x "$SKILL_SRC/scripts/scaffold_html_report.py" "$SKILL_SRC/scripts/check_html_report.py"
+  local required_scripts=(
+    "$SKILL_SRC/scripts/scaffold_html_report.py"
+    "$SKILL_SRC/scripts/check_html_report.py"
+    "$SKILL_SRC/scripts/nx_pk_face_change_probe.py"
+    "$SKILL_SRC/scripts/pk_trace_parser.py"
+    "$SKILL_SRC/scripts/pk_trace_parts.py"
+    "$SKILL_SRC/scripts/pk_model_dump.py"
+    "$SKILL_SRC/scripts/pk_chain.py"
+    "$SKILL_SRC/scripts/pk_fix_blends_io.py"
+  )
+  for s in "${required_scripts[@]}"; do
+    [[ -f "$s" ]] || { echo "ERROR: Missing script $s" >&2; exit 1; }
+  done
+
+  chmod +x "${required_scripts[@]}"
 
   if command -v python3 >/dev/null 2>&1; then
-    python3 -m py_compile \
-      "$SKILL_SRC/scripts/scaffold_html_report.py" \
-      "$SKILL_SRC/scripts/check_html_report.py"
+    python3 -m py_compile "${required_scripts[@]}"
     echo "    [OK] Python helper scripts compiled cleanly."
   fi
   echo "    [OK] Skill bundle structure verified."

@@ -16,12 +16,20 @@ agent-kit/
     │   ├── modules/
     │   │   ├── 01-html-research-report.md         # 模块 01：三仓沉淀的几何调研报告 HTML 风格与可视化规范
     │   │   ├── 02-cross-kernel-obsidian-workflow.md # 模块 02：5 阶段跨核闭环 + SW/NX MCP + Obsidian 四件套
+    │   │   ├── 03-nx-pk-debug-whitebox-probe.md   # 模块 03：Siemens NX 3 通道 PK_DEBUG 白盒探针与追踪
+    │   │   ├── 04-sw-pk-debug-whitebox-probe.md   # 模块 04：SolidWorks 进程内白盒探针（PK_DEBUG + 事件 + 快照）
     │   │   └── _MODULE_TEMPLATE.md                # 新增子模块的标准模板
     │   ├── references/
     │   │   └── html-report/                       # 可复用设计令牌 CSS / 同步 3D Canvas / 1:1 2D SVG / 自检清单
     │   └── scripts/
     │       ├── scaffold_html_report.py            # 一键生成 5 种原型离线 HTML 骨架
-    │       └── check_html_report.py               # 交付前脱敏 / 零 CDN / 结构门禁检查
+    │       ├── check_html_report.py               # 交付前脱敏 / 零 CDN / 结构门禁检查
+    │       ├── nx_pk_face_change_probe.py         # NX 3 通道 PK_FACE_change 白盒探针
+    │       ├── pk_trace_parser.py                 # 零依赖流式 PK_DEBUG XML 解析器
+    │       ├── pk_trace_parts.py                  # 零依赖提取内嵌 plm:XTData 快照
+    │       ├── pk_model_dump.py                   # XT node_id 边面几何导出器
+    │       ├── pk_chain.py                        # 带几何标注的 PK 调用链生成器
+    │       └── pk_fix_blends_io.py                # PK_BODY_fix_blends 进出模差异与 SVG 线框生成器
     └── cad-obsidian-workflow/                     # [兼容留存] 原单功能 Skill，核心内容已并入模块 02
 ```
 
