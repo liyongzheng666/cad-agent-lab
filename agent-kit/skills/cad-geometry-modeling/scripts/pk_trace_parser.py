@@ -18,7 +18,12 @@ import io
 import json
 import os
 import re
+import sys
 import xml.etree.ElementTree as ET
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pk_token_registry import TokenRegistry
+from pk_session_diff import extract_session_baseline
 
 QUERY_RE = re.compile(r"(_ask_|_ask$|_is$|_is_|_find_|_eval|_range|_ask|PK_MEMORY_free|PK_ENTITY_is)")
 START_RE = re.compile(r'<Function name="([A-Za-z0-9_]+)" funcIndex="(\d+)"')
@@ -77,7 +82,7 @@ def arg_to_py(el):
     return node
 
 
-def flatten(node, prefix=""):
+def flatten(node, prefix="", registry=None, fn_name=""):
     """Compact dict view of an argument tree: path -> value/entity."""
     out = {}
     key = (prefix + "." if prefix else "") + (node.get("name") or "?")
@@ -85,10 +90,25 @@ def flatten(node, prefix=""):
         e = node["entity"]
         out[key] = f"{e['class']}#{e['nodeID']}"
     if "value" in node:
-        out[key] = node["value"]
+        raw_v = node["value"]
+        if registry is not None:
+            out[key] = registry.format_value(raw_v, field_name=key, fn_name=fn_name)
+        else:
+            out[key] = raw_v
     for c in node.get("children", []):
-        out.update(flatten(c, key))
+        out.update(flatten(c, key, registry=registry, fn_name=fn_name))
     return out
+
+
+def annotate_arg_tree(node, registry, fn_name="", prefix=""):
+    """Add non-breaking 'decoded' field on numeric enum/error nodes in-place."""
+    key = (prefix + "." if prefix else "") + (node.get("name") or "?")
+    if "value" in node:
+        sym = registry.decode(node["value"], field_name=key, fn_name=fn_name)
+        if sym:
+            node["decoded"] = sym
+    for c in node.get("children", []):
+        annotate_arg_tree(c, registry, fn_name=fn_name, prefix=key)
 
 
 def parse_block(xml_text):
@@ -109,11 +129,14 @@ def main():
     ap.add_argument("trace")
     ap.add_argument("--focus", default="PK_EDGE_set_blend_constant,PK_BODY_fix_blends")
     ap.add_argument("--out-dir", default=None)
+    ap.add_argument("--tokens", default=None, help="Optional JSON token override from pk_token_registry.py.")
+    ap.add_argument("--no-decode", action="store_true", help="Disable numeric PK token -> symbol decoding.")
     args = ap.parse_args()
     focus = set(s for s in args.focus.split(",") if s)
     out_dir = args.out_dir or os.path.dirname(os.path.abspath(args.trace))
     os.makedirs(out_dir, exist_ok=True)
     stem = re.sub(r"\.xml(\.gz)?$", "", os.path.basename(args.trace))
+    reg = None if args.no_decode else TokenRegistry(args.tokens)
 
     counts = collections.Counter()
     q_counts = collections.Counter()
@@ -128,6 +151,11 @@ def main():
             counts[name] += 1
             if name in focus:
                 info = parse_block(text)
+                if reg is not None:
+                    for a in info["in"]:
+                        annotate_arg_tree(a, reg, fn_name=name)
+                    for a in info["out"]:
+                        annotate_arg_tree(a, reg, fn_name=name)
                 rec = {"idx": idx, "name": name, **info}
                 rec["queries_since_prev_focus"] = dict(since_prev.most_common(25))
                 rec["prev_focus_idx"] = prev_focus_idx
@@ -154,6 +182,11 @@ def main():
     with open(os.path.join(out_dir, stem + ".focus.json"), "w", encoding="utf-8") as f:
         json.dump(focus_calls, f, ensure_ascii=False, indent=1)
 
+    session_base = extract_session_baseline(args.trace, registry=reg or TokenRegistry(args.tokens))
+    session_path = os.path.join(out_dir, stem + ".session.json")
+    with open(session_path, "w", encoding="utf-8") as f:
+        json.dump(session_base, f, ensure_ascii=False, indent=2)
+
     if focus_calls:
         lo, hi = focus_calls[0]["idx"], focus_calls[-1]["idx"]
     else:
@@ -164,20 +197,33 @@ def main():
     md = []
     md.append(f"# PK trace report: {stem}")
     md.append("")
+    md.append(f"- Parasolid version: `{session_base['parasolid_version']}`")
     md.append(f"- top-level calls: {sum(counts.values())}, distinct functions: {len(counts)}")
     md.append(f"- query-class calls (not expanded): {sum(q_counts.values())}")
+    md.append(
+        f"- session baseline header: {session_base['header_session_calls']} `PK_SESSION_set_*` calls "
+        f"({session_base['scalar_count']} scalar setters + {session_base['software_option_count']} software options -> `{stem}.session.json`)"
+    )
     md.append(f"- focus functions: {', '.join(sorted(focus))}")
+    if reg is not None:
+        md.append(f"- token decoding: enabled (`{reg.source_label}`)")
     md.append("")
+    if session_base["scalar_settings"]:
+        md.append("## Session baseline (key scalar setters)")
+        for fn, info in session_base["scalar_settings"].items():
+            args_str = ", ".join(f"{k}={v}" for k, v in info["decoded"].items())
+            md.append(f"- `{fn}`: {args_str}")
+        md.append("")
     md.append("## Focus calls (arguments)")
     for rec in focus_calls:
         md.append(f"### {rec['name']} @funcIndex {rec['idx']}")
         md.append("IN:")
         for a in rec["in"]:
-            for k, v in flatten(a).items():
+            for k, v in flatten(a, registry=reg, fn_name=rec["name"]).items():
                 md.append(f"  - `{k}` = {v}")
         md.append("OUT:")
         for a in rec["out"]:
-            for k, v in flatten(a).items():
+            for k, v in flatten(a, registry=reg, fn_name=rec["name"]).items():
                 md.append(f"  - `{k}` = {v}")
         if rec["nested"]:
             md.append(f"NESTED CALLS: {rec['nested'][:30]}")
@@ -196,10 +242,12 @@ def main():
         f.write("\n".join(md) + "\n")
 
     print(json.dumps({
+        "parasolid_version": session_base["parasolid_version"],
         "calls": sum(counts.values()),
+        "session_baseline_calls": session_base["header_session_calls"],
         "focus_calls": [(r["name"], r["idx"]) for r in focus_calls],
         "window": [lo, hi],
-        "outputs": [stem + ".calls.jsonl", stem + ".focus.json", stem + ".report.md"],
+        "outputs": [stem + ".calls.jsonl", stem + ".focus.json", stem + ".session.json", stem + ".report.md"],
     }, ensure_ascii=False))
 
 

@@ -55,10 +55,13 @@ description: >-
 | HTML 报告脚手架 | [scripts/scaffold_html_report.py](./scripts/scaffold_html_report.py) | 一键生成 4 种标准原型（白盒探针 / 2D-3D 工况解剖 / 工业测试看板 / 双色操作台）的离线单文件 HTML 骨架 |
 | HTML 交付门禁检查 | [scripts/check_html_report.py](./scripts/check_html_report.py) | 自动校验源码后缀脱敏、敏感凭据、零外部 CDN、基础无障碍与 `file://` 离线可用性 |
 | NX 白盒 3 通道探针 | [scripts/nx_pk_face_change_probe.py](./scripts/nx_pk_face_change_probe.py) | 固化 `PK_DEBUG` `PK_FACE_change` 入口 + 嵌套深度追踪出口 `tracking` + 前后全模型 `ps_tag`/边差集 3 通道抓包 |
-| Parasolid 轨迹流式解析 | [scripts/pk_trace_parser.py](./scripts/pk_trace_parser.py) | 零依赖流式解析 `PK_DEBUG` XML/`.xml.gz`，折叠查询群并输出 `.calls.jsonl` / `.focus.json` / `.report.md` |
+| Parasolid 轨迹流式解析 | [scripts/pk_trace_parser.py](./scripts/pk_trace_parser.py) | 零依赖流式解析 `PK_DEBUG` XML/`.xml.gz`，折叠查询群、自动反译 PK 枚举并输出 `.calls.jsonl` / `.focus.json` / `.session.json` / `.report.md` |
+| PK 枚举字典与 SDK 导入 | [scripts/pk_token_registry.py](./scripts/pk_token_registry.py) | 零依赖 Parasolid 数字 Token / `PK_ERROR_*` 符号反译字典，并支持后续一键导入官方 SDK 头文件升级全量映射 |
+| 会话基线提取与跨宿主 Diff | [scripts/pk_session_diff.py](./scripts/pk_session_diff.py) | 零依赖提取 `PK_DEBUG` 头部 ~280–340 条 `PK_SESSION_set_*` 基线并输出跨宿主（SW vs NX）参数差异表 |
 | Parasolid 内嵌快照提取 | [scripts/pk_trace_parts.py](./scripts/pk_trace_parts.py) | 零依赖提取 `transmit_parts=1` 轨迹中的 `plm:XTData` `.x_b`/`.x_t` 快照并按 SHA-1 去重 |
 | XT `node_id` 几何导出 | [scripts/pk_model_dump.py](./scripts/pk_model_dump.py) | 解析 `.x_b`/`.x_t` 边面几何并映射 XT `node_id`（需可选依赖 `parasolid-kit`） |
-| 带注释 PK 调用链生成 | [scripts/pk_chain.py](./scripts/pk_chain.py) | 按 `funcIndex` 区间输出带几何标注的 `PK_*` 调用链 Markdown / JSON |
+| B-Rep 拓扑指纹自动对拍 | [scripts/pk_brep_oracle.py](./scripts/pk_brep_oracle.py) | 基于 `parasolid-kit` 提取变换无关 B-Rep 拓扑/几何指纹并自动对拍两个 `.x_b`/`.x_t` 模型差异 |
+| 带注释 PK 调用链生成 | [scripts/pk_chain.py](./scripts/pk_chain.py) | 按 `funcIndex` 区间输出带几何标注与 PK 枚举反译的 `PK_*` 调用链 Markdown / JSON |
 | `fix_blends` 进出模差异图 | [scripts/pk_fix_blends_io.py](./scripts/pk_fix_blends_io.py) | 对比 `PK_BODY_fix_blends` 前后 `.x_b` 边面变化并生成等轴测线框 SVG（需可选依赖 `parasolid-kit`） |
 
 ---

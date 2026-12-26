@@ -18,6 +18,9 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pk_token_registry import TokenRegistry
+
 QUERY_RE = re.compile(r"(_ask_|_ask$|_is$|_is_|_find_|_eval|_range|PK_MEMORY_free|PK_ENTITY_is)")
 INTERESTING_QUERIES = {
     "PK_EDGE_find_g1_edges",
@@ -99,13 +102,15 @@ def load_models(paths):
     return face, edge
 
 
-def annotate(v, face, edge):
+def annotate(v, face, edge, field_name="", fn_name="", registry=None):
     m = re.match(r"(face|edge)#(\d+)$", v)
-    if not m:
-        return v
-    kind, n = m.group(1), int(m.group(2))
-    d = (face if kind == "face" else edge).get(n)
-    return f"{v} [{d}]" if d else v
+    if m:
+        kind, n = m.group(1), int(m.group(2))
+        d = (face if kind == "face" else edge).get(n)
+        return f"{v} [{d}]" if d else v
+    if registry is not None:
+        return registry.format_value(v, field_name=field_name, fn_name=fn_name)
+    return v
 
 
 def main():
@@ -117,9 +122,12 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--json")
     ap.add_argument("--max-args", type=int, default=18)
+    ap.add_argument("--tokens", default=None, help="Optional JSON token override from pk_token_registry.py.")
+    ap.add_argument("--no-decode", action="store_true", help="Disable numeric PK token -> symbol decoding.")
     a = ap.parse_args()
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     face, edge = load_models(a.model) if a.model else ({}, {})
+    reg = None if a.no_decode else TokenRegistry(a.tokens)
 
     items = []
     qacc = collections.Counter()
@@ -163,7 +171,10 @@ def main():
         md.append(f"- **@{it['idx']} {it['name']}**")
         for tag, lst in (("IN", it["in"]), ("OUT", it["out"])):
             if lst:
-                shown = [f"{k}={annotate(v, face, edge)}" for k, v in lst[: a.max_args]]
+                shown = [
+                    f"{k}={annotate(v, face, edge, field_name=k, fn_name=it['name'], registry=reg)}"
+                    for k, v in lst[: a.max_args]
+                ]
                 more = f" ... (+{len(lst) - a.max_args})" if len(lst) > a.max_args else ""
                 md.append(f"    - {tag}: " + "; ".join(shown) + more)
     txt = "\n".join(md) + "\n"
